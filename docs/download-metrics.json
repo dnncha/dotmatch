@@ -8,10 +8,10 @@
       "zenodo",
       "github_releases"
     ],
-    "reported_downloads": 44733,
+    "reported_downloads": 45196,
     "scope": "aggregate public package download events; not distinct users"
   },
-  "captured_at_utc": "2026-11-23T19:13:09+00:00",
+  "captured_at_utc": "2026-11-30T20:12:37+00:00",
   "channels": {
     "anaconda_bioconda": {
       "automation_indicators": [
@@ -263,7 +263,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.1.9-py311h96f8d8c_0.conda",
-            "downloads": 38,
+            "downloads": 39,
             "platform": "osx-arm64",
             "python": "3.11",
             "upload_time": "2026-07-08 07:13:05.275000+00:00",
@@ -367,7 +367,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.2.2-py311h13f8228_1.conda",
-            "downloads": 37,
+            "downloads": 42,
             "platform": "linux-64",
             "python": "3.11",
             "upload_time": "2026-10-21 22:40:25.507000+00:00",
@@ -375,7 +375,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.2.2-py312h9639c01_1.conda",
-            "downloads": 40,
+            "downloads": 41,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-10-21 22:40:21.993000+00:00",
@@ -383,7 +383,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.2.2-py313hfeada96_1.conda",
-            "downloads": 40,
+            "downloads": 44,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-10-21 22:40:29.235000+00:00",
@@ -951,7 +951,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.6.4-py313hfeada96_0.conda",
-            "downloads": 446,
+            "downloads": 447,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-09-30 00:34:59.677000+00:00",
@@ -959,7 +959,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.6.4-py310hdf9d5a2_0.conda",
-            "downloads": 434,
+            "downloads": 439,
             "platform": "linux-aarch64",
             "python": "3.10",
             "upload_time": "2026-09-30 00:34:25.007000+00:00",
@@ -1055,7 +1055,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.7.0-py310hfe4f656_0.conda",
-            "downloads": 41,
+            "downloads": 46,
             "platform": "linux-64",
             "python": "3.10",
             "upload_time": "2026-10-06 09:15:16.098000+00:00",
@@ -1071,7 +1071,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.7.0-py312h9639c01_0.conda",
-            "downloads": 40,
+            "downloads": 45,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-10-06 09:15:23.425000+00:00",
@@ -1079,7 +1079,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.7.0-py313hfeada96_0.conda",
-            "downloads": 60,
+            "downloads": 65,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-10-06 09:15:18.463000+00:00",
@@ -1185,11 +1185,11 @@
         "by_platform": {
           "linux-64": {
             "artifact_files": 39,
-            "downloads": 7735
+            "downloads": 7761
           },
           "linux-aarch64": {
             "artifact_files": 24,
-            "downloads": 5853
+            "downloads": 5858
           },
           "osx-64": {
             "artifact_files": 45,
@@ -1197,25 +1197,25 @@
           },
           "osx-arm64": {
             "artifact_files": 37,
-            "downloads": 13856
+            "downloads": 13857
           }
         },
         "by_python": {
           "3.10": {
             "artifact_files": 31,
-            "downloads": 8701
+            "downloads": 8711
           },
           "3.11": {
             "artifact_files": 31,
-            "downloads": 8719
+            "downloads": 8725
           },
           "3.12": {
             "artifact_files": 31,
-            "downloads": 8723
+            "downloads": 8729
           },
           "3.13": {
             "artifact_files": 31,
-            "downloads": 8720
+            "downloads": 8730
           },
           "3.14": {
             "artifact_files": 18,
@@ -1249,7 +1249,7 @@
           },
           "0.1.9": {
             "artifact_files": 25,
-            "downloads": 2090
+            "downloads": 2091
           },
           "0.2.0": {
             "artifact_files": 3,
@@ -1261,7 +1261,7 @@
           },
           "0.2.2": {
             "artifact_files": 19,
-            "downloads": 1006
+            "downloads": 1016
           },
           "0.4.1": {
             "artifact_files": 16,
@@ -1281,17 +1281,17 @@
           },
           "0.6.4": {
             "artifact_files": 16,
-            "downloads": 6918
+            "downloads": 6924
           },
           "0.7.0": {
             "artifact_files": 16,
-            "downloads": 589
+            "downloads": 604
           }
         },
-        "total_downloads": 36619
+        "total_downloads": 36651
       },
       "classification": "mixed_unknown",
-      "download_count_reported_by_provider": 36618,
+      "download_count_reported_by_provider": 36650,
       "human_discovery_indicators": [],
       "latest_version": "0.7.0",
       "metadata_updated_at": "2026-10-21 22:40:30.164000+00:00",
@@ -1310,34 +1310,6 @@
         "by_platform": {},
         "by_version": {},
         "daily_downloads": [
-          {
-            "date": "2026-08-23",
-            "downloads": 19
-          },
-          {
-            "date": "2026-08-24",
-            "downloads": 0
-          },
-          {
-            "date": "2026-08-25",
-            "downloads": 19
-          },
-          {
-            "date": "2026-08-26",
-            "downloads": 0
-          },
-          {
-            "date": "2026-08-27",
-            "downloads": 19
-          },
-          {
-            "date": "2026-08-28",
-            "downloads": 0
-          },
-          {
-            "date": "2026-08-29",
-            "downloads": 19
-          },
           {
             "date": "2026-08-30",
             "downloads": 0
@@ -1677,11 +1649,39 @@
           {
             "date": "2026-11-22",
             "downloads": 3
+          },
+          {
+            "date": "2026-11-23",
+            "downloads": 47
+          },
+          {
+            "date": "2026-11-24",
+            "downloads": 48
+          },
+          {
+            "date": "2026-11-25",
+            "downloads": 49
+          },
+          {
+            "date": "2026-11-26",
+            "downloads": 86
+          },
+          {
+            "date": "2026-11-27",
+            "downloads": 43
+          },
+          {
+            "date": "2026-11-28",
+            "downloads": 10
+          },
+          {
+            "date": "2026-11-29",
+            "downloads": 86
           }
         ],
         "fetch_error": null,
-        "observed_end": "2026-11-22",
-        "observed_start": "2026-08-23",
+        "observed_end": "2026-11-29",
+        "observed_start": "2026-08-30",
         "tag_count": 43,
         "tag_names": [
           "0.1.2--h118bc1c_0",
@@ -1728,11 +1728,11 @@
           "0.7.0--py312h9639c01_0",
           "0.7.0--py313hfeada96_0"
         ],
-        "total_downloads": 2650
+        "total_downloads": 2943
       },
       "classification": "mixed_unknown",
       "count_source_url": "https://quay.io/api/v1/repository/biocontainers/dotmatch?includeStats=true",
-      "download_count_reported_by_provider": 2650,
+      "download_count_reported_by_provider": 2943,
       "fetch_error": null,
       "human_discovery_indicators": [],
       "included_in_aggregate_total": true,
@@ -3044,8 +3044,8 @@
         "the retained series explicitly excludes mirrors but does not identify clients or workflows"
       ],
       "classification": "mixed_unknown",
-      "cumulative_downloads_excluding_mirrors": 5063,
-      "current_window_downloads_excluding_mirrors": 5063,
+      "cumulative_downloads_excluding_mirrors": 5200,
+      "current_window_downloads_excluding_mirrors": 5200,
       "daily_downloads_excluding_mirrors": [
         {
           "date": "2026-06-05",
@@ -3622,6 +3622,34 @@
         {
           "date": "2026-11-22",
           "downloads": 3
+        },
+        {
+          "date": "2026-11-23",
+          "downloads": 4
+        },
+        {
+          "date": "2026-11-24",
+          "downloads": 2
+        },
+        {
+          "date": "2026-11-25",
+          "downloads": 5
+        },
+        {
+          "date": "2026-11-26",
+          "downloads": 4
+        },
+        {
+          "date": "2026-11-27",
+          "downloads": 27
+        },
+        {
+          "date": "2026-11-28",
+          "downloads": 87
+        },
+        {
+          "date": "2026-11-29",
+          "downloads": 8
         }
       ],
       "human_discovery_indicators": [],
@@ -3629,7 +3657,7 @@
       "metric": "observed cumulative downloads excluding mirrors from retained daily series",
       "recent_availability": "available",
       "recent_fetch_error": null,
-      "recent_month_downloads": 493,
+      "recent_month_downloads": 503,
       "recent_source_url": "https://pypistats.org/api/packages/dotmatch/recent?period=month",
       "series_scope": "dated observations retained from the public metrics snapshot; starts at the first retained snapshot and is not a provider lifetime counter",
       "source_url": "https://pypistats.org/api/packages/dotmatch/overall?mirrors=false"
@@ -3645,13 +3673,13 @@
         "by_platform": {
           "source_or_archive": {
             "artifact_files": 1,
-            "downloads": 16
+            "downloads": 17
           }
         },
         "by_version": {
           "0.2.2": {
             "artifact_files": 1,
-            "downloads": 16
+            "downloads": 17
           }
         },
         "doi": "10.5281/zenodo.21511337",
@@ -3665,15 +3693,15 @@
             "size": 17462604
           }
         ],
-        "provider_unique_downloads": 14,
-        "provider_views": 915,
+        "provider_unique_downloads": 15,
+        "provider_views": 951,
         "record_id": 21511337,
-        "total_downloads": 16,
+        "total_downloads": 17,
         "version": "0.2.2"
       },
       "classification": "mixed_unknown",
       "count_source_url": "https://zenodo.org/api/records/21511337",
-      "download_count_reported_by_provider": 16,
+      "download_count_reported_by_provider": 17,
       "fetch_error": null,
       "human_discovery_indicators": [
         "record views are retained as discovery context, not download evidence"
