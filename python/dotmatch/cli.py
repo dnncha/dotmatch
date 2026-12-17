@@ -100,13 +100,6 @@ def _read_targets(path: str | Path) -> list[Target]:
     return [Target(row.target_id, row.sequence, row.gene) for row in read_target_table(path)]
 
 
-def _looks_like_header(cols: Sequence[str]) -> bool:
-    normalized = {c.strip().lower() for c in cols[:3]}
-    return bool(normalized & {"target_id", "guide_id", "barcode_id"}) and bool(
-        normalized & {"target_seq", "guide_seq", "barcode_seq", "sequence", "seq"}
-    )
-
-
 def _iter_fastq(path: str | Path) -> Iterator[ReadRecord]:
     from .fastq_io import iter_fastq
     for record in iter_fastq(path):
@@ -1813,11 +1806,6 @@ def _read_crispr_count_matrix(path: str | Path) -> CrisprCountMatrix:
     from .count_io import read_crispr_count_matrix
 
     return read_crispr_count_matrix(path)
-
-
-def _parse_count_value(text: str, guide_id: str, sample: str) -> int:
-    from .count_io import parse_count_value
-    return parse_count_value(text, guide_id, sample)
 
 
 def _read_sample_qc(path: str | Path) -> dict[str, dict[str, float | str]]:

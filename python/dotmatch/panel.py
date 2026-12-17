@@ -2343,10 +2343,6 @@ def _cycle_balance_score(records: Sequence[PanelRecord], constraints: PanelConst
     return score
 
 
-def _compatibility_degree(record: PanelRecord, candidates: Sequence[PanelRecord], constraints: PanelConstraints) -> int:
-    return sum(1 for other in candidates if other != record and pair_compatible(record.sequence, other.sequence, constraints))
-
-
 def _renumber_records(records: Sequence[PanelRecord], prefix: str = "BC") -> list[PanelRecord]:
     return [PanelRecord(f"{prefix}{i + 1:03d}", record.sequence) for i, record in enumerate(records)]
 
