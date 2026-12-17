@@ -333,6 +333,40 @@ def test_doi_resolution_rejects_mismatched_zenodo_record(monkeypatch):
     assert not checker._doi_resolves("10.5281/zenodo.23043070")
 
 
+def test_citation_metadata_uses_doi_handle_api_fallback_when_zenodo_times_out(monkeypatch):
+    checker = _load_checker()
+    urls = []
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, *_args):
+            return (
+                b'{"responseCode": 1, "handle": "10.5281/zenodo.23834456", '
+                b'"values": [{"type": "URL", "data": {"value": "https://zenodo.org/doi/10.5281/zenodo.23834456"}}]}'
+            )
+
+    def urlopen(request, timeout):
+        assert timeout == 10
+        urls.append(request.full_url)
+        if request.full_url == "https://doi.org/api/handles/10.5281/zenodo.23834456":
+            assert request.get_header("Accept") == "application/json"
+            return Response()
+        raise TimeoutError("simulated zenodo timeout")
+
+    monkeypatch.setattr(checker.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(checker.time, "sleep", lambda _seconds: None)
+
+    assert checker._doi_resolves("10.5281/zenodo.23834456")
+    assert urls[-1] == "https://doi.org/api/handles/10.5281/zenodo.23834456"
+
+
 def test_release_readiness_uses_exact_zenodo_record_fallback(monkeypatch):
     checker = _load_release_checker()
 

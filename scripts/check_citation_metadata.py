@@ -156,6 +156,42 @@ def _zenodo_record_confirms_doi(doi: str) -> bool:
     return False
 
 
+def _doi_handle_api_confirms_doi(doi: str) -> bool:
+    url = f"https://doi.org/api/handles/{doi}"
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (compatible; DotMatch citation-metadata verifier; "
+            "+https://github.com/dnncha/dotmatch)"
+        ),
+        "Accept": "application/json",
+    }
+    for attempt in range(2):
+        request = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                if not 200 <= int(response.status) < 300:
+                    continue
+                record = json.load(response)
+                if record.get("responseCode") != 1:
+                    return False
+                if str(record.get("handle") or "").lower() != doi.lower():
+                    return False
+                values = record.get("values")
+                if not isinstance(values, list):
+                    return False
+                return any(
+                    isinstance(entry, dict)
+                    and str(entry.get("type") or "").upper() == "URL"
+                    and isinstance(entry.get("data"), dict)
+                    and bool(str(entry["data"].get("value") or "").strip())
+                    for entry in values
+                )
+        except Exception:
+            if attempt == 0:
+                time.sleep(1)
+    return False
+
+
 def _doi_resolves(doi: str) -> bool:
     url = f"https://doi.org/{doi}"
     headers = {
@@ -175,7 +211,7 @@ def _doi_resolves(doi: str) -> bool:
             except Exception:
                 if attempt == 0:
                     time.sleep(1)
-    return _zenodo_record_confirms_doi(doi)
+    return _zenodo_record_confirms_doi(doi) or _doi_handle_api_confirms_doi(doi)
 
 
 def _check_keywords(source: str, keywords: list[str], result: AuditResult) -> None:
