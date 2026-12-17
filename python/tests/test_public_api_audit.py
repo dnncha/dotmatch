@@ -29,6 +29,8 @@ def test_numpy_integer_threshold_is_supported_but_bool_is_not():
     assert dotmatch.distance_leq('AAAA', 'AAAT', np.int64(1))
     with pytest.raises(TypeError):
         dotmatch.distance_leq('AAAA', 'AAAT', np.bool_(True))
+    with pytest.raises(ValueError):
+        dotmatch._validation.identifier(np.bool_(True))
 
 
 @pytest.mark.parametrize('priors', [[float('nan'), 1], [float('inf'), 1], [0, 0], [-1, 1]])

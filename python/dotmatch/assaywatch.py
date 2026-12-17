@@ -6,9 +6,10 @@ import json
 import math
 import sys
 from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable, Iterator, Mapping, TextIO
+from typing import TextIO
 
 STATUSES = {"unique", "ambiguous", "none", "invalid"}
 

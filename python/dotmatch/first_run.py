@@ -11,11 +11,17 @@ import os
 import shlex
 import sys
 import tempfile
+from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
-from typing import Sequence
 
-from .assayspec import FASTQ_SUFFIXES, AssaySpecError, command_assay, scaffold_assay_project
+from .assayspec import (
+    FASTQ_SUFFIXES,
+    AssaySpecError,
+    command_assay,
+    format_inference_review_summary,
+    scaffold_assay_project,
+)
 from .count_compare import write_comparison
 from .count_io import read_count_table
 from .sensitivity import MODES, run_sensitivity
@@ -113,11 +119,12 @@ def quickstart_main(argv: Sequence[str] | None = None) -> int:
         if args.link_reads:
             print("Keep the original FASTQs available and unchanged. This project is not self-contained.")
         print(f"Review: {report_path}")
+        print(format_inference_review_summary(report))
         print("Check sample names against your run sheet: filenames are not biological replicate declarations.")
         if args.no_run or not args.accept_inference:
-            print('After confirming the window, orientation and samples, change status = "draft" to "ready" '
-                  f'in {project / "assay.toml"}.')
-            print("Run: " + shlex.join(["dotmatch", "assay", "start", str(project / "assay.toml")]))
+            spec_path = str(project / "assay.toml")
+            print("Approve: " + shlex.join(["dotmatch", "assay", "approve", spec_path]))
+            print("Approve and start: " + shlex.join(["dotmatch", "assay", "approve", spec_path, "--start"]))
             return 0
         if report["status"] != "ready":
             print("Inference still needs review; no run was started. Inspect inference_report.json and assay.toml.", file=sys.stderr)

@@ -131,6 +131,13 @@ def test_quickstart_original_sources_survive_temporary_staging(tmp_path, linked,
     assert report["input_storage"] == ("linked" if linked else "copied")
     assert not list(tmp_path.glob(".project.dotmatch-inputs-*"))
     output = capsys.readouterr().out
+    assert "Inferred window: start=0, length=20, orientation=forward, match_rate=100.0%" in output
+    assert "Warnings:" in output
+    assert "Samples (1):" in output
+    assert "sample" in output
+    assert "reads/sample.fastq" in output
+    assert f"dotmatch assay approve {project / 'assay.toml'}" in output
+    assert f"dotmatch assay approve {project / 'assay.toml'} --start" in output
     assert "filenames are not biological replicate declarations" in output
     if linked:
         assert "not self-contained" in output

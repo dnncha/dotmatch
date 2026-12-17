@@ -19,20 +19,26 @@ export type SafetyReport = {
   witnesses: { observation: string; candidate_count: number; target_ids: string[]; ids_truncated: boolean }[];
   witnesses_truncated: boolean; limitations: string[];
 };
-function validatedTargets(input: readonly Target[]): Target[] {
+function validatedTargets(input: readonly Target[], lineNumbers?: readonly number[]): Target[] {
   if (!input.length) throw new Error("Add at least one target sequence.");
-  if (input.length > LIMITS.targets) throw new Error(`This browser audit accepts at most ${LIMITS.targets} targets. Use dotmatch audit for a larger library; do not sample it to claim library-wide safety.`);
+  if (input.length > LIMITS.targets) throw new Error(`This browser audit accepts at most ${LIMITS.targets.toLocaleString("en-US")} targets. Use dotmatch audit for a larger library; do not sample it to claim library-wide safety.`);
   const ids = new Set<string>();
   const length = input[0].sequence.length;
-  const targets = input.map(({ id, sequence, gene }) => {
-    if (!id || id.length > 120 || !/^[\x20-\x7e]+$/.test(id)) throw new Error("Target IDs must contain 1–120 printable ASCII characters.");
-    if (ids.has(id)) throw new Error(`Duplicate target ID: ${id}. Give each row a distinct ID; duplicate sequences may remain for review.`);
+  const targets = input.map(({ id, sequence, gene }, index) => {
+    const line = lineNumbers?.[index];
+    const location = line !== undefined ? `Line ${line}` : `Target ${index + 1}`;
+    const label = line !== undefined ? `Line ${line} (${id})` : id;
+    if (!id || id.length > 120 || !/^[\x20-\x7e]+$/.test(id)) {
+      const detail = id ? ` (${JSON.stringify(id.slice(0, 40))})` : "";
+      throw new Error(`${location}${detail}: target IDs must contain 1–120 printable ASCII characters.`);
+    }
+    if (ids.has(id)) throw new Error(`${line !== undefined ? `Line ${line}: ` : ""}Duplicate target ID: ${id}. Give each row a distinct ID; duplicate sequences may remain for review.`);
     ids.add(id);
-    if (!/^[ACGT]+$/.test(sequence)) throw new Error(`${id}: use A, C, G and T only. N and other ambiguity codes are not silently discarded.`);
-    if (sequence.length < LIMITS.minLength || sequence.length > LIMITS.maxLength) throw new Error(`${id}: sequences must be 8–32 bases long.`);
-    if (sequence.length !== length) throw new Error("All sequences must have the same length for this Hamming audit. Use the native workflow for other matching rules.");
+    if (!/^[ACGT]+$/.test(sequence)) throw new Error(`${label}: use A, C, G and T only. N and other ambiguity codes are not silently discarded.`);
+    if (sequence.length < LIMITS.minLength || sequence.length > LIMITS.maxLength) throw new Error(`${label}: sequence is ${sequence.length} bases; sequences must be ${LIMITS.minLength}–${LIMITS.maxLength} bases long.`);
+    if (sequence.length !== length) throw new Error(`${label}: sequence length is ${sequence.length}, expected ${length}. All sequences must have the same length for this Hamming audit. Use the native workflow for other matching rules.`);
     if (gene !== undefined && gene.length > 0) {
-      if (gene.length > 120 || /[\x00-\x1f\x7f]/.test(gene)) throw new Error(`${id}: gene labels must contain at most 120 characters without control characters.`);
+      if (gene.length > 120 || /[\x00-\x1f\x7f]/.test(gene)) throw new Error(`${label}: gene labels must contain at most 120 characters without control characters.`);
       return { id, sequence, gene };
     }
     return { id, sequence };
@@ -112,13 +118,13 @@ function parseDelimitedRecords(text: string, delimiter: "," | "\t"): { rowNumber
       lineNumber++;
       recordStartLine = lineNumber;
     } else if (closed || ch === '"') {
-      throw new Error(`Row ${recordStartLine}: malformed quoted field. Ensure quotes surround the entire field and escape internal quotes as "".`);
+      throw new Error(`Line ${recordStartLine}: malformed quoted field. Ensure quotes surround the entire field and escape internal quotes as "".`);
     } else {
       value += ch;
       atStart = false;
     }
   }
-  if (quoted) throw new Error(`Row ${recordStartLine}: unclosed quoted field. Check that every opening double quote has a matching closing quote.`);
+  if (quoted) throw new Error(`Line ${recordStartLine}: unclosed quoted field. Check that every opening double quote has a matching closing quote.`);
   if (value !== "" || closed || row.length > 0) {
     row.push(value.trim());
     if (row.some(cell => cell.length > 0)) rows.push({ rowNumber: recordStartLine, cells: row });
@@ -127,14 +133,14 @@ function parseDelimitedRecords(text: string, delimiter: "," | "\t"): { rowNumber
 }
 /** Parse one-column sequence lists, 2/3-column tables, or quoted CSV/TSV tables with CLI headers. */
 export function parseLibraryWithMeta(text: string, options?: ParseOptions): ParsedLibrary {
-  if (text.length > LIMITS.characters) throw new Error(`Input is too large for this browser audit (limit ${LIMITS.characters.toLocaleString()} characters / ${LIMITS.targets.toLocaleString()} targets). Use dotmatch audit for larger libraries.`);
+  if (text.length > LIMITS.characters) throw new Error(`Input exceeds the ${LIMITS.characters.toLocaleString("en-US")}-character browser audit limit. Use dotmatch audit for larger libraries.`);
   const stripped = text.replace(/^\uFEFF/, "");
   const delimiter = detectDelimiter(stripped, options?.filename);
   const records = parseDelimitedRecords(stripped, delimiter);
   if (!records.length) throw new Error("Paste a library, upload a CSV/TSV file, or load the synthetic example.");
   const width = records[0].cells.length;
   for (const record of records) {
-    if (record.cells.length !== width) throw new Error(`Row ${record.rowNumber}: expected ${width} columns to match the first row, but found ${record.cells.length}.`);
+    if (record.cells.length !== width) throw new Error(`Line ${record.rowNumber}: expected ${width} columns to match the first row, but found ${record.cells.length}.`);
   }
   const firstCells = records[0].cells;
   const header = firstCells.map(cell => cell.toLowerCase());
@@ -175,7 +181,7 @@ export function parseLibraryWithMeta(text: string, options?: ParseOptions): Pars
     startIndex = 1;
   } else {
     if (width > 3) {
-      throw new Error(`Row ${records[0].rowNumber}: headerless tables support 1 (sequence), 2 (target_id, sequence), or 3 (target_id, sequence, gene) columns. Add a header row for tables with additional columns.`);
+      throw new Error(`Line ${records[0].rowNumber}: headerless tables support 1 (sequence), 2 (target_id, sequence), or 3 (target_id, sequence, gene) columns. Add a header row for tables with additional columns.`);
     }
     sequenceOnly = width === 1;
     idCol = sequenceOnly ? -1 : 0;
@@ -183,8 +189,9 @@ export function parseLibraryWithMeta(text: string, options?: ParseOptions): Pars
     geneCol = width === 3 ? 2 : -1;
   }
   const targets: Target[] = [];
+  const lineNumbers: number[] = [];
   for (let idx = startIndex; idx < records.length; idx++) {
-    const { cells } = records[idx];
+    const { rowNumber, cells } = records[idx];
     if (sequenceOnly) {
       targets.push({ id: `target_${String(targets.length + 1).padStart(4, "0")}`, sequence: cells[0].toUpperCase() });
     } else {
@@ -193,9 +200,10 @@ export function parseLibraryWithMeta(text: string, options?: ParseOptions): Pars
       const gene = geneCol >= 0 ? cells[geneCol] : "";
       targets.push(gene ? { id, sequence, gene } : { id, sequence });
     }
-    if (targets.length > LIMITS.targets) throw new Error(`This browser audit accepts at most ${LIMITS.targets} targets. Use dotmatch audit for the complete library.`);
+    lineNumbers.push(rowNumber);
+    if (targets.length > LIMITS.targets) throw new Error(`Line ${rowNumber}: this browser audit accepts at most ${LIMITS.targets.toLocaleString("en-US")} targets. Use dotmatch audit for the complete library.`);
   }
-  return { targets: validatedTargets(targets), ignoredColumns, delimiter };
+  return { targets: validatedTargets(targets, lineNumbers), ignoredColumns, delimiter };
 }
 /** One sequence per line, 2/3-column TSV/CSV, or quoted CSV/TSV with optional CLI headers. */
 export function parseLibrary(text: string, options?: ParseOptions): Target[] {

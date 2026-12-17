@@ -9314,7 +9314,7 @@ static int write_bcl_block_result(const bcl_block_result *result, gzFile *sample
 }
 
 static int parse_mismatches(const char *s, int *k1, int *k2) {
-    char *comma = strchr(s, ',');
+    const char *comma = strchr(s, ',');
     if (comma == NULL) {
         int k = 0;
         if (parse_int_value(s, &k) != 0) return -1;

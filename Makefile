@@ -496,16 +496,16 @@ lint: | dev-env
 	$(TYPE_PYTHON) -m ruff check $(TYPED_PYTHON_SOURCES)
 	$(TYPE_PYTHON) -m ruff check --select F python scripts tests tools examples
 
-examples-test: shared
+examples-test: shared | dev-env
 	DOTMATCH_LIB=$(CURDIR)/libdotmatch.$(SHARED_EXT) PYTHONPATH=$(CURDIR)/python $(TYPE_PYTHON) -m pytest python/tests/test_examples_typed.py python/tests/test_doctests.py
 
 compat39: shared
 	DOTMATCH_LIB=$(CURDIR)/libdotmatch.$(SHARED_EXT) PYTHONPATH=$(CURDIR)/python PYTHON39=$(PYTHON39) bash scripts/check_python39.sh
 
-scientific-tests: shared
+scientific-tests: shared | dev-env
 	DOTMATCH_LIB=$(CURDIR)/libdotmatch.$(SHARED_EXT) PYTHONPATH=$(CURDIR)/python $(TYPE_PYTHON) -m pytest -m scientific python/tests
 
-mutation-scientific: shared
+mutation-scientific: shared | dev-env
 	DOTMATCH_LIB=$(CURDIR)/libdotmatch.$(SHARED_EXT) PYTHONPATH=$(CURDIR)/python $(TYPE_PYTHON) scripts/check_mutation_sensitivity.py
 
 quality: typecheck lint scientific-tests mutation-scientific python-test compat39
@@ -595,9 +595,9 @@ agent-discovery-ready:
 	python3 scripts/check_agent_discovery.py
 
 .PHONY: agent-tools-ready agent-skill-ready agent-reference-workflows-ready
-agent-tools-ready: dotmatch shared
+agent-tools-ready: dotmatch shared | dev-env
 	python3 scripts/check_agent_tools.py
-	PYTHONPATH=$(CURDIR)/python python3 -m pytest -q python/tests/test_agent_tools.py
+	PYTHONPATH=$(CURDIR)/python $(TYPE_PYTHON) -m pytest -q python/tests/test_agent_tools.py
 
 agent-skill-ready:
 	python3 scripts/check_agent_skill.py

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import demo from "../public/assignment-demo.json";
+import { STATE_LABELS, type StateKey } from "../lib/policy-labels";
 import styles from "./home.module.css";
 
 const examples = [
@@ -83,7 +84,7 @@ export function AssignmentDemo() {
         </div>
         <div className={styles.verdict}>
           <span className={styles.status} data-status={result.status}>
-            {result.status === "none" ? "unmatched" : result.status}
+            {STATE_LABELS[result.status as StateKey]}
           </span>
           <strong>
             {result.target_id ??

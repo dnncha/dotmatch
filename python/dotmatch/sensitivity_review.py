@@ -14,8 +14,9 @@ import io
 import json
 import re
 import sys
+from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any
 
 if __package__:
     from .sensitivity_review_assets import CSS, JS, SHELL
@@ -24,6 +25,17 @@ else:  # Source-only report rebuilding does not load DotMatch's native engine.
 
 MODES = ("exact", "radius_k1", "best_k1")
 STATES = ("unique", "ambiguous", "none", "invalid")
+POLICY_LABELS = {
+    "exact": "Exact",
+    "radius_k1": "Radius k=1",
+    "best_k1": "Best k=1",
+}
+STATE_LABELS = {
+    "unique": "Unique",
+    "ambiguous": "Ambiguous",
+    "none": "Unmatched",
+    "invalid": "Invalid window",
+}
 PAIRS = (("exact", "radius_k1"), ("exact", "best_k1"), ("radius_k1", "best_k1"))
 MAX_INTEGER = 2**53 - 1
 MAX_GUIDES = 250_000
@@ -274,10 +286,10 @@ def render_sensitivity_report(
     payload = json.dumps(data, ensure_ascii=True, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     script_hash = base64.b64encode(hashlib.sha256(JS.encode()).digest()).decode()
     csp = f"default-src 'none'; script-src 'sha256-{script_hash}'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; font-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
-    fallback = '<h2>Recorded outcomes</h2><table><caption>All reads under each policy</caption><thead><tr><th>Policy</th>' + ''.join(f'<th>{s}</th>' for s in STATES) + '</tr></thead><tbody>'
+    fallback = '<h2>Recorded outcomes</h2><table><caption>All reads under each policy</caption><thead><tr><th>Policy</th>' + ''.join(f'<th>{html.escape(STATE_LABELS[s])}</th>' for s in STATES) + '</tr></thead><tbody>'
     for mode in MODES:
-        fallback += f'<tr><th>{mode}</th>' + ''.join(f'<td>{summary["outcomes"][mode][s]:,}</td>' for s in STATES) + '</tr>'
-    fallback += '</tbody></table><h2>Guide counts (first 50 of ' + str(len(data['guides'])) + ')</h2><table><thead><tr><th>Target</th><th>Gene</th><th>Exact</th><th>Radius k=1</th><th>Best k=1</th></tr></thead><tbody>'
+        fallback += f'<tr><th>{html.escape(POLICY_LABELS[mode])}</th>' + ''.join(f'<td>{summary["outcomes"][mode][s]:,}</td>' for s in STATES) + '</tr>'
+    fallback += '</tbody></table><h2>Guide counts (first 50 of ' + str(len(data['guides'])) + ')</h2><table><thead><tr><th>Target</th><th>Gene</th>' + ''.join(f'<th>{html.escape(POLICY_LABELS[m])}</th>' for m in MODES) + '</tr></thead><tbody>'
     for row in data['guides'][:50]:
         fallback += '<tr>' + ''.join('<td>' + html.escape(str(v)) + '</td>' for v in row) + '</tr>'
     fallback += '</tbody></table><p>JavaScript enables full-library search, policy comparison and read-state review. The TSV artifacts retain every target.</p>'

@@ -8,10 +8,11 @@ import math
 import random
 import time
 from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
-from typing import Mapping, Optional, Sequence, TypedDict, Union, cast
+from typing import Optional, TypedDict, Union, cast
 
 from ._types import (
     AssignmentPolicy,
@@ -2341,10 +2342,6 @@ def _narrow_margin(records: Sequence[PanelRecord], assignment: AssignmentConfig)
 def _cycle_balance_score(records: Sequence[PanelRecord], constraints: PanelConstraints) -> float:
     _rows, _warnings, score = _cycle_balance_rows(records, constraints)
     return score
-
-
-def _compatibility_degree(record: PanelRecord, candidates: Sequence[PanelRecord], constraints: PanelConstraints) -> int:
-    return sum(1 for other in candidates if other != record and pair_compatible(record.sequence, other.sequence, constraints))
 
 
 def _renumber_records(records: Sequence[PanelRecord], prefix: str = "BC") -> list[PanelRecord]:

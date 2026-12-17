@@ -13,9 +13,10 @@ import html
 import io
 import json
 import tempfile
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any
 
 from .count_io import CountTable, read_count_table
 
