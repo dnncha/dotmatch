@@ -64,7 +64,6 @@ __all__ = [
 ]
 
 pd, _HAS_PANDAS = optional_module("pandas")
-pl, _HAS_POLARS = optional_module("polars")
 ad, _HAS_ANNDATA = optional_module("anndata")
 
 
@@ -282,13 +281,6 @@ def _open_text(path: str | Path, mode: str = "rt") -> TextIO:
     if str(path).endswith(".gz"):
         return cast(TextIO, gzip.open(path, mode, encoding="utf-8", newline=""))
     return cast(TextIO, path.open(mode, encoding="utf-8", newline=""))
-
-
-def _looks_like_target_header(cols: Sequence[str]) -> bool:
-    normalized = {str(col).strip().lower() for col in cols[:3]}
-    return bool(normalized & {"target_id", "guide_id", "barcode_id", "id", "name"}) and bool(
-        normalized & {"target_seq", "guide_seq", "barcode_seq", "sequence", "seq"}
-    )
 
 
 def load_targets(path: str | Path) -> list[TargetRow]:
@@ -900,34 +892,6 @@ def assignment_summary(assignments: Iterable[StreamAssignment]) -> AssignmentSum
     )
 
 
-def _empty_assignment_summary() -> AssignmentCounts:
-    return {
-        "total_reads": 0,
-        "assigned_unique": 0,
-        "assigned_exact": 0,
-        "assigned_corrected": 0,
-        "ambiguous": 0,
-        "unmatched": 0,
-        "invalid": 0,
-    }
-
-
-def _add_assignment_to_summary(summary: AssignmentCounts, assignment: StreamAssignment) -> None:
-    summary["total_reads"] = int(summary["total_reads"]) + 1
-    if assignment.status == MATCH_UNIQUE:
-        summary["assigned_unique"] = int(summary["assigned_unique"]) + 1
-        if assignment.best_distance == 0:
-            summary["assigned_exact"] = int(summary["assigned_exact"]) + 1
-        else:
-            summary["assigned_corrected"] = int(summary["assigned_corrected"]) + 1
-    elif assignment.status == MATCH_AMBIGUOUS:
-        summary["ambiguous"] = int(summary["ambiguous"]) + 1
-    elif assignment.status == MATCH_NONE:
-        summary["unmatched"] = int(summary["unmatched"]) + 1
-    else:
-        summary["invalid"] = int(summary["invalid"]) + 1
-
-
 def _summary_from_counts(
     total_reads: int,
     assigned_unique: int,
@@ -1018,18 +982,6 @@ def _ensure_pandas() -> None:
             "pandas is required; install with 'pip install \"dotmatch[pandas]\"' (or add pandas to your environment)"
         )
 
-
-def _to_pandas(df: Any) -> Any:
-    """Convert polars or other to pandas for internal use; return as-is if already pandas."""
-    if _HAS_POLARS and isinstance(df, pl.DataFrame):
-        return df.to_pandas()
-    if _HAS_PANDAS and hasattr(df, "to_pandas"):
-        # polars lazy etc, but simple
-        try:
-            return df.to_pandas()
-        except Exception:
-            pass
-    return df
 
 def targets_from_dataframe(
     df: Any,

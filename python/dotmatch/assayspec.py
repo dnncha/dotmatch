@@ -1859,13 +1859,6 @@ def _autopsy_trigger_reasons(plan: AssayPlan) -> list[str]:
     return reasons
 
 
-def _float(value: Any) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def _required_float(row: Mapping[str, Any], key: str) -> float:
     value = row.get(key)
     if value is None or value == "":
@@ -2700,12 +2693,6 @@ def _write_manifest(plan: AssayPlan, manifest: Mapping[str, Any]) -> None:
         fh.write("\n")
     _write_manifest_summary(plan, manifest)
     _write_assay_report(plan, manifest)
-
-
-def _write_preflight_reliability(plan: AssayPlan) -> dict[str, Any]:
-    summary = _build_reliability_summary(plan, stage="preflight")
-    _write_reliability_artifacts(plan, summary)
-    return summary
 
 
 def _publish_reliability_summary(
