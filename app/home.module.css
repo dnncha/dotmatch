@@ -248,7 +248,7 @@
 
 .matchRule span:last-child {
   font-size: 1.05rem;
-  color: var(--line-strong);
+  color: var(--line);
 }
 
 .verdict {
@@ -322,6 +322,7 @@
 }
 
 .installStrip {
+  --focus: var(--focus-on-dark);
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.15fr);
   align-items: center;
