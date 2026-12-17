@@ -8,8 +8,8 @@ validation or a promise about a sequencing platform.
 from __future__ import annotations
 
 import random
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from typing import Mapping, Sequence
 
 DNA = "ACGT"
 

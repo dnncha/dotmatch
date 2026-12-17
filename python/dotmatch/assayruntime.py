@@ -14,9 +14,10 @@ import json
 import os
 import tempfile
 from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Mapping, Sequence
+from typing import Any
 
 from .assayscript import AssayScriptError, CompiledAssay, CompiledSegment
 from .core import FastqRecord, iter_fastq, load_targets

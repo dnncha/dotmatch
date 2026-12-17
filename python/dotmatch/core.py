@@ -6,10 +6,11 @@ import math
 import os
 import platform
 import threading
+from collections.abc import Iterable, Iterator, Sequence
 from functools import wraps
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Callable, Iterable, Iterator, NamedTuple, Sequence, TextIO, TypeVar, cast
+from typing import Any, Callable, NamedTuple, TextIO, TypeVar, cast
 
 from ._optional import optional_module
 from ._types import (

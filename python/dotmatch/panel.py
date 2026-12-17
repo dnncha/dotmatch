@@ -8,10 +8,11 @@ import math
 import random
 import time
 from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
-from typing import Mapping, Optional, Sequence, TypedDict, Union, cast
+from typing import Optional, TypedDict, Union, cast
 
 from ._types import (
     AssignmentPolicy,

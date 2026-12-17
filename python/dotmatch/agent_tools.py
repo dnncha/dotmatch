@@ -19,9 +19,10 @@ import resource
 import shutil
 import sys
 import time
+from collections.abc import Mapping, Sequence
 from importlib import resources
 from pathlib import Path
-from typing import Any, Mapping, NoReturn, Sequence
+from typing import Any, NoReturn
 
 from . import __version__
 from .assayspec import (
