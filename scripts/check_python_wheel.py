@@ -870,8 +870,13 @@ metric = "hamming"
         cwd=probe_dir,
         env=env,
     )
-    if "draft_assayspec" not in f"{check_result.stdout}\n{check_result.stderr}":
-        raise SystemExit("inferred draft assay check did not report the draft_assayspec blocker")
+    check_output = f"{check_result.stdout}\n{check_result.stderr}"
+    if "draft review" not in check_output or "dotmatch assay approve" not in check_output:
+        raise SystemExit("inferred draft assay check did not report the plain-language draft review blocker")
+    reliability_path = probe_dir / "inferred_out" / "reliability_summary.json"
+    reliability = json.loads(reliability_path.read_text(encoding="utf-8"))
+    if not any(finding.get("finding_id") == "draft_assayspec" for finding in reliability.get("findings", [])):
+        raise SystemExit("inferred draft assay reliability_summary.json did not record the draft_assayspec blocker")
     run(
         [
             str(venv_script(env_dir, "dotmatch")),
