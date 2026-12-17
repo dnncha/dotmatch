@@ -130,10 +130,10 @@ def _doi_values(path: Path) -> list[str]:
     return []
 
 
-def _zenodo_record_confirms_doi(doi: str) -> bool:
+def _zenodo_record_status(doi: str) -> bool | None:
     match = re.fullmatch(r"10\.5281/zenodo\.(\d+)", doi, flags=re.I)
     if not match:
-        return False
+        return None
     url = f"https://zenodo.org/api/records/{match.group(1)}"
     headers = {
         "User-Agent": (
@@ -149,7 +149,48 @@ def _zenodo_record_confirms_doi(doi: str) -> bool:
                 if not 200 <= int(response.status) < 300:
                     continue
                 record = json.load(response)
-                return str(record.get("doi") or "").lower() == doi.lower()
+                return doi.lower() in {
+                    str(record.get("doi") or "").lower(),
+                    str(record.get("conceptdoi") or "").lower(),
+                }
+        except Exception:
+            if attempt == 0:
+                time.sleep(1)
+    return None
+
+
+def _zenodo_record_confirms_doi(doi: str) -> bool:
+    return _zenodo_record_status(doi) is True
+
+
+def _doi_handle_api_confirms_doi(doi: str) -> bool:
+    url = f"https://doi.org/api/handles/{doi}"
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (compatible; DotMatch citation-metadata verifier; "
+            "+https://github.com/dnncha/dotmatch)"
+        ),
+        "Accept": "application/json",
+    }
+    for attempt in range(2):
+        request = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                if not 200 <= int(response.status) < 300:
+                    continue
+                payload = json.load(response)
+                if payload.get("responseCode") != 1:
+                    return False
+                if str(payload.get("handle") or "").lower() != doi.lower():
+                    return False
+                values = payload.get("values") or []
+                return any(
+                    isinstance(item, dict)
+                    and item.get("type") == "URL"
+                    and isinstance(item.get("data"), dict)
+                    and bool(str(item["data"].get("value") or "").strip())
+                    for item in values
+                )
         except Exception:
             if attempt == 0:
                 time.sleep(1)
@@ -175,7 +216,10 @@ def _doi_resolves(doi: str) -> bool:
             except Exception:
                 if attempt == 0:
                     time.sleep(1)
-    return _zenodo_record_confirms_doi(doi)
+    zenodo_status = _zenodo_record_status(doi)
+    if zenodo_status is not None:
+        return zenodo_status
+    return _doi_handle_api_confirms_doi(doi)
 
 
 def _check_keywords(source: str, keywords: list[str], result: AuditResult) -> None:
