@@ -13,6 +13,7 @@ import {
 import { AssignmentDemo } from "./assignment-demo";
 import { InstallCommand } from "./install-command";
 import { GuideCounterBenchmark } from "./guide-counter-benchmark";
+import { ScrollableCode } from "./scrollable-code";
 import { POLICY_KEYS, POLICY_LABELS, STATE_LABELS } from "../lib/policy-labels";
 import styles from "./home.module.css";
 
@@ -353,9 +354,9 @@ export default function Home() {
               <code>dotmatch mcp</code>, or inspect the structured CLI tools and
               output schemas before wiring a pipeline.
             </p>
-            <pre>
+            <ScrollableCode label="Agent CLI commands">
               <code>{`dotmatch agent tools --json\ndotmatch agent export-skill --target ./dotmatch-agent`}</code>
-            </pre>
+            </ScrollableCode>
             <p>
               <a href={`${docsUrl}agent-guide.html`}>Agent guide</a> ·{" "}
               <a href={`${repoUrl}/tree/main/examples/workflows`}>

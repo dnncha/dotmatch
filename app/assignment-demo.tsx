@@ -2,6 +2,7 @@
 import { useState } from "react";
 import demo from "../public/assignment-demo.json";
 import { STATE_LABELS, type StateKey } from "../lib/policy-labels";
+import { ScrollableCode } from "./scrollable-code";
 import styles from "./home.module.css";
 
 const examples = [
@@ -59,7 +60,11 @@ export function AssignmentDemo() {
       >
         <div className={styles.sequenceBox}>
           <span className={styles.sequenceLabel}>Observed read window</span>
-          <code className={styles.sequence}>
+          <ScrollableCode
+            as="code"
+            className={styles.sequence}
+            label="Observed read window sequence"
+          >
             {record.sequence.split("").map((base, i) => (
               <span
                 key={i}
@@ -72,7 +77,7 @@ export function AssignmentDemo() {
                 {base}
               </span>
             ))}
-          </code>
+          </ScrollableCode>
         </div>
         <div className={styles.matchRule}>
           <span>

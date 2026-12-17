@@ -1,5 +1,6 @@
 import demo from "../../public/assignment-demo.json";
 import { ResearchHeader, ResearchFooter } from "../research-shell";
+import { ScrollableCode } from "../scrollable-code";
 import {
   docsUrl,
   repoUrl,
@@ -193,9 +194,12 @@ export default function SensitivityPage() {
             interactive review linked at the top of this page is a browser
             example and does not replace the local command&apos;s static report.)
           </p>
-          <pre className={styles.code}>
+          <ScrollableCode
+            className={styles.code}
+            label="Install and run dotmatch sensitivity"
+          >
             <code>{`python3 -m pip install dotmatch==${publishedVersion}\n\ndotmatch sensitivity \\\n  --targets guides.tsv \\\n  --reads sample.fastq.gz \\\n  --target-start 23 \\\n  --target-length 20 \\\n  --sample-label sample_1 \\\n  --out-dir sensitivity/`}</code>
-          </pre>
+          </ScrollableCode>
           <p>
             Open <code>sensitivity/report.html</code>. The bundle contains three
             raw count tables, per-guide deltas, state transitions, sample QC,
@@ -211,7 +215,12 @@ export default function SensitivityPage() {
               installing the native engine or rerunning your reads. The destination
               must be a new file; your original analysis is unchanged.
             </p>
-            <pre className={styles.code}><code>{`python3 python/dotmatch/sensitivity_review.py --bundle sensitivity/ --out review.html`}</code></pre>
+            <ScrollableCode
+              className={styles.code}
+              label="Open bundle in interactive sensitivity viewer"
+            >
+              <code>{`python3 python/dotmatch/sensitivity_review.py --bundle sensitivity/ --out review.html`}</code>
+            </ScrollableCode>
           </details>
           <p>
             The implementation reuses one native index and reads the FASTQ once.
