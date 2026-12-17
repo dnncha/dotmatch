@@ -11,9 +11,9 @@ import os
 import shlex
 import sys
 import tempfile
+from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
-from typing import Sequence
 
 from .assayspec import FASTQ_SUFFIXES, AssaySpecError, command_assay, scaffold_assay_project
 from .count_compare import write_comparison

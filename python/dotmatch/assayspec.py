@@ -14,10 +14,11 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib import resources as importlib_resources
 from pathlib import Path
-from typing import Any, Mapping, Sequence, TypedDict, cast
+from typing import Any, TypedDict, cast
 from urllib.parse import quote
 
 from . import __version__ as PYTHON_PACKAGE_VERSION

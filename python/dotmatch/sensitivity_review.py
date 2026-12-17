@@ -14,8 +14,9 @@ import io
 import json
 import re
 import sys
+from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any
 
 if __package__:
     from .sensitivity_review_assets import CSS, JS, SHELL

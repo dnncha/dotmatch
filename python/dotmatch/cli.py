@@ -12,10 +12,11 @@ import shutil
 import subprocess
 import sys
 from collections import defaultdict
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Iterable, Iterator, Sequence, TextIO, cast
+from typing import TextIO, cast
 
 from . import __version__
 from ._types import CrisprCountMatrix, require_float
