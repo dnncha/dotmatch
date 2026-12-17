@@ -82,16 +82,15 @@ def main():
                 page.wait_for_url("**/tools/library-safety/")
                 page.wait_for_load_state("networkidle")
                 requests = []
-                page.on(
-                    "request",
-                    lambda request: requests.append(
+                def record_request(request):
+                    requests.append(
                         {
                             "url": request.url,
                             "method": request.method,
                             "body": request.post_data,
                         }
-                    ),
-                )
+                    )
+                page.on("request", record_request)
                 page.get_by_role("button", name="Load synthetic example").click()
                 page.get_by_role("button", name="Check complete library").click()
                 page.get_by_role(
@@ -122,6 +121,7 @@ def main():
                     page.get_by_label("Target sequences", exact=True).input_value()
                     == ""
                 )
+                page.remove_listener("request", record_request)
                 assert (
                     requests == []
                 ), "Library interactions must not initiate network requests"
@@ -131,6 +131,114 @@ def main():
                     page.evaluate("document.activeElement.textContent")
                     == "Skip to main content"
                 )
+                # Verify mobile nav Escape, focusout, and outside-click dismissal at 375px.
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.goto(origin + "/dotmatch/", wait_until="networkidle")
+                mobile_nav = page.locator(".mobile-nav")
+                mobile_summary = page.locator(".mobile-nav summary")
+                mobile_summary.click()
+                assert mobile_nav.get_attribute("open") is not None
+                page.keyboard.press("Escape")
+                assert mobile_nav.get_attribute("open") is None
+                assert page.evaluate(
+                    "document.activeElement === document.querySelector('.mobile-nav summary')"
+                )
+                mobile_summary.click()
+                assert mobile_nav.get_attribute("open") is not None
+                nav_links = page.locator(".mobile-nav nav a")
+                link_count = nav_links.count()
+                assert link_count > 0
+                nav_links.nth(link_count - 1).focus()
+                page.keyboard.press("Tab")
+                assert mobile_nav.get_attribute("open") is None
+                mobile_summary.click()
+                assert mobile_nav.get_attribute("open") is not None
+                page.mouse.click(20, 700)
+                assert mobile_nav.get_attribute("open") is None
+
+                # Verify keyboard-scrollable code and sequence regions on / and /assignment-sensitivity/.
+                seq_region = page.locator('[role="region"][aria-label="Observed read window sequence"]')
+                assert seq_region.get_attribute("tabindex") == "0"
+                seq_region.focus()
+                assert page.evaluate(
+                    "document.activeElement === document.querySelector('[role=\"region\"][aria-label=\"Observed read window sequence\"]')"
+                )
+                page.locator("#agent-workflow details summary").click()
+                agent_pre = page.locator("#agent-workflow pre")
+                assert agent_pre.get_attribute("tabindex") == "0"
+                assert agent_pre.get_attribute("role") == "region"
+                assert agent_pre.get_attribute("aria-label")
+                agent_pre.focus()
+                if agent_pre.evaluate("el => el.scrollWidth > el.clientWidth"):
+                    page.keyboard.press("ArrowRight")
+                    page.wait_for_function(
+                        "el => el.scrollLeft > 0", arg=agent_pre.element_handle()
+                    )
+
+                page.goto(origin + "/dotmatch/assignment-sensitivity/", wait_until="networkidle")
+                page.locator("main details summary").click()
+                sens_pres = page.locator("main pre")
+                assert sens_pres.count() == 2
+                for idx in range(sens_pres.count()):
+                    pre = sens_pres.nth(idx)
+                    assert pre.get_attribute("tabindex") == "0"
+                    assert pre.get_attribute("role") == "region"
+                    assert pre.get_attribute("aria-label")
+                    pre.focus()
+                    if pre.evaluate("el => el.scrollWidth > el.clientWidth"):
+                        page.keyboard.press("ArrowRight")
+                        page.wait_for_function(
+                            "el => el.scrollLeft > 0", arg=pre.element_handle()
+                        )
+
+                # Verify LibraryExplorer focus handoff and throttled role="status" on a 2,000-target audit.
+                page.goto(origin + "/dotmatch/tools/library-safety/", wait_until="networkidle")
+                bases = "ACGT"
+                rows_2k = []
+                for idx in range(2000):
+                    n = idx
+                    chars = []
+                    for _ in range(32):
+                        chars.append(bases[n % 4])
+                        n //= 4
+                    rows_2k.append(f"t{idx}\t{''.join(reversed(chars))}")
+                page.get_by_label("Target sequences", exact=True).fill("\n".join(rows_2k))
+                page.evaluate(
+                    """() => {
+                        const el = document.querySelector('[role="status"]');
+                        window.__statusUpdates = [];
+                        new MutationObserver(() => {
+                            window.__statusUpdates.push(el.textContent || "");
+                        }).observe(el, { childList: true, characterData: true, subtree: true });
+                    }"""
+                )
+                submit_btn = page.get_by_role("button", name="Check complete library")
+                submit_btn.focus()
+                page.keyboard.press("Enter")
+                cancel_btn = page.get_by_role("button", name="Cancel")
+                cancel_btn.wait_for()
+                assert page.evaluate("document.activeElement.textContent") == "Cancel"
+                page.keyboard.press("Enter")
+                expect(page.get_by_role("status")).to_have_text(
+                    "Audit canceled. No partial result is presented."
+                )
+                assert (
+                    page.evaluate("document.activeElement.textContent")
+                    == "Check complete library"
+                )
+                page.evaluate("window.__statusUpdates = []")
+                page.keyboard.press("Enter")
+                page.get_by_role(
+                    "heading", name="Library geometry, not an error-rate estimate."
+                ).wait_for(timeout=30000)
+                assert (
+                    page.evaluate("document.activeElement.textContent")
+                    == "Check complete library"
+                )
+                status_updates = page.evaluate("window.__statusUpdates")
+                assert len(status_updates) <= 10, f"Too many live-region updates: {len(status_updates)}"
+                assert any("Checking the complete input" in u for u in status_updates), status_updates
+                assert any("Complete: all 2,000 targets checked." in u for u in status_updates), status_updates
                 # Exercise the actual public entry -> native report -> local
                 # evidence route, not merely a screenshot of a fixture table.
                 page.set_viewport_size({"width": 1440, "height": 1000})

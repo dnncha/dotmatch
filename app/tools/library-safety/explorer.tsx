@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { auditLibrary, formatTargetsTsv, LIMITS, parseLibraryWithMeta, type SafetyReport } from "../../../lib/library-safety";
+import { auditLibrary, formatTargetsTsv, LIMITS, parseLibraryWithMeta, type Progress, type SafetyReport } from "../../../lib/library-safety";
 import styles from "../../research.module.css";
 
 const example = "target_id\tsequence\nsynthetic_a\tACGTACGT\nsynthetic_b\tACGTTCGA\nsynthetic_c\tTGCATGCA";
 const PAGE_SIZE = 50;
+const LIVE_STATUS_INTERVAL_MS = 2000;
 type StatusFilter = "all" | "k0" | "k1" | "substitutions" | "collision_free";
 
 export function LibraryExplorer() {
@@ -15,23 +16,45 @@ export function LibraryExplorer() {
   const [ignoredColumns, setIgnoredColumns] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const [liveStatus, setLiveStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [page, setPage] = useState(0);
   const generation = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const submitButtonRef = useRef<HTMLButtonElement | null>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const clearButtonRef = useRef<HTMLButtonElement | null>(null);
+  const shouldRestoreFocusRef = useRef(false);
 
   useEffect(() => () => { generation.current++; }, []);
 
+  useEffect(() => {
+    if (busy) {
+      cancelButtonRef.current?.focus();
+      return;
+    }
+    if (shouldRestoreFocusRef.current) {
+      shouldRestoreFocusRef.current = false;
+      if (submitButtonRef.current && !submitButtonRef.current.disabled) {
+        submitButtonRef.current.focus();
+      } else if (clearButtonRef.current && !clearButtonRef.current.disabled) {
+        clearButtonRef.current.focus();
+      }
+    }
+  }, [busy]);
+
   function replaceText(value: string, nextFileName = "") {
     generation.current++;
+    shouldRestoreFocusRef.current = false;
     setText(value);
     setFileName(nextFileName);
     setReport(null);
     setIgnoredColumns([]);
     setError("");
     setStatus("");
+    setLiveStatus("");
     setBusy(false);
     setSearchQuery("");
     setStatusFilter("all");
@@ -41,17 +64,25 @@ export function LibraryExplorer() {
 
   function cancel() {
     generation.current++;
+    shouldRestoreFocusRef.current = true;
     setBusy(false);
-    setStatus("Audit canceled. No partial result is presented.");
+    const canceledMessage = "Audit canceled. No partial result is presented.";
+    setStatus(canceledMessage);
+    setLiveStatus(canceledMessage);
   }
 
   async function run(inputText = text, inputFileName = fileName) {
     const id = ++generation.current;
+    shouldRestoreFocusRef.current = true;
     setReport(null);
     setIgnoredColumns([]);
     setError("");
-    setStatus("Checking the complete input…");
+    const startMessage = "Checking the complete input…";
+    setStatus(startMessage);
+    setLiveStatus(startMessage);
     setBusy(true);
+    let lastAnnouncedAt = Date.now();
+    let lastPhase: Progress["phase"] | null = null;
     try {
       const parsed = parseLibraryWithMeta(inputText, inputFileName ? { filename: inputFileName } : undefined);
       const iterator = auditLibrary(parsed.targets);
@@ -67,16 +98,27 @@ export function LibraryExplorer() {
           setSearchQuery("");
           setStatusFilter("all");
           setPage(0);
-          setStatus(`Complete: all ${next.value.target_count.toLocaleString()} targets checked.`);
+          const completeMessage = `Complete: all ${next.value.target_count.toLocaleString()} targets checked.`;
+          setStatus(completeMessage);
+          setLiveStatus(completeMessage);
           break;
         }
-        setStatus(`${next.value.phase === "indexing" ? "Enumerating target neighborhoods" : "Reviewing observations"}: ${next.value.completed.toLocaleString()} / ${next.value.total.toLocaleString()}`);
+        const progressMessage = `${next.value.phase === "indexing" ? "Enumerating target neighborhoods" : "Reviewing observations"}: ${next.value.completed.toLocaleString()} / ${next.value.total.toLocaleString()}`;
+        setStatus(progressMessage);
+        const now = Date.now();
+        const phaseChanged = lastPhase !== null && next.value.phase !== lastPhase;
+        if (phaseChanged || now - lastAnnouncedAt >= LIVE_STATUS_INTERVAL_MS) {
+          setLiveStatus(progressMessage);
+          lastAnnouncedAt = now;
+        }
+        lastPhase = next.value.phase;
         await new Promise<void>(resolve => setTimeout(resolve, 0));
       }
     } catch (cause) {
       if (generation.current === id) {
         setError(cause instanceof Error ? cause.message : "The audit could not complete. No partial result is presented.");
         setStatus("");
+        setLiveStatus("Audit stopped due to an error.");
       }
     } finally {
       if (generation.current === id) setBusy(false);
@@ -204,9 +246,10 @@ export function LibraryExplorer() {
       <label htmlFor="library-input">Target sequences</label>
       <textarea id="library-input" className={styles.input} value={text} onChange={event => replaceText(event.target.value)} placeholder={example} spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-describedby={error ? "library-help library-error" : "library-help"} aria-invalid={Boolean(error)} />
       <p id="library-help" className={styles.help}>Upload or drop a .csv, .tsv, or .txt file, or paste one sequence per line, a 2- or 3-column TSV/CSV (target_id, sequence, optional gene), or a quoted CSV/TSV with CLI headers (such as target_id, sgRNA, sequence, guide_seq, and gene in any column order; # comments and extra annotation columns are ignored). Use 8–32 A/C/G/T bases, equal length, at most 2,000 targets. This tool makes no sequence-upload or storage requests.</p>
-      <div className={styles.actions}><button type="submit" className={styles.primary} disabled={busy}>{busy ? "Checking library…" : "Check complete library"}</button><button type="button" className={styles.secondary} onClick={() => replaceText(example)}>Load synthetic example</button>{busy ? <button type="button" className={styles.secondary} onClick={cancel}>Cancel</button> : <button type="button" className={styles.secondary} onClick={() => replaceText("")} disabled={!text}>Clear</button>}</div>
+      <div className={styles.actions}><button ref={submitButtonRef} type="submit" className={styles.primary} disabled={busy}>{busy ? "Checking library…" : "Check complete library"}</button><button type="button" className={styles.secondary} onClick={() => replaceText(example)}>Load synthetic example</button>{busy ? <button ref={cancelButtonRef} type="button" className={styles.secondary} onClick={cancel}>Cancel</button> : <button ref={clearButtonRef} type="button" className={styles.secondary} onClick={() => replaceText("")} disabled={!text}>Clear</button>}</div>
       {error && <p id="library-error" role="alert" className={styles.error}>{error}</p>}
-      <p className={styles.status} role="status" aria-live="polite">{status}</p>
+      <p className={styles.status} aria-hidden="true">{status}</p>
+      <p className={styles.srOnly} role="status" aria-live="polite" aria-atomic="true">{liveStatus}</p>
     </form>
     {report && <div aria-labelledby="result-title"><h2 id="result-title">Library geometry, not an error-rate estimate.</h2>
       <dl className={styles.stats}><div className={styles.stat}><dt>Targets checked</dt><dd>{report.target_count.toLocaleString()}</dd></div><div className={styles.stat}><dt>Targets with ambiguous exact reads at radius one</dt><dd>{report.targets_with_ambiguous_exact_reads.toLocaleString()}</dd></div><div className={styles.stat}><dt>Distinct ambiguous observations</dt><dd>{report.ambiguous_observations.toLocaleString()}</dd></div></dl>
