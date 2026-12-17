@@ -4,11 +4,12 @@
 
 #include <unistd.h>
 
-static char libfuzz_path[64];
+static char libfuzz_path[512];
 
 static int libfuzz_write(const uint8_t *data, size_t size) {
     if (libfuzz_path[0] == '\0') {
-        snprintf(libfuzz_path, sizeof(libfuzz_path), "/tmp/dotmatch-libfuzz-%ld.fastq", (long)getpid());
+        const char *tmp = getenv("TMPDIR");
+        snprintf(libfuzz_path, sizeof(libfuzz_path), "%s/dotmatch-libfuzz-%ld.fastq", tmp != NULL && *tmp ? tmp : "/tmp", (long)getpid());
     }
     FILE *f = fopen(libfuzz_path, "wb");
     if (f == NULL) return -1;
