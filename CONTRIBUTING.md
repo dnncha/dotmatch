@@ -27,7 +27,7 @@ Python 3.9 compatibility check. `make compat39` runs that check alone. See
 [Typed Python Surface and Test Flow](docs/typing-and-testing.md) for the type
 vocabulary, static type tests, doctests, and snapshot workflow.
 
-On Linux, use `DOTMATCH_LIB=$PWD/libdotmatch.so` for Python tests. The CI workflow runs native build/test, CLI fixtures, Python tests, sanitizers on Linux, coverage on Linux, and shared-library builds.
+On Linux, use `DOTMATCH_LIB=$PWD/libdotmatch.so` for Python tests. The CI workflow runs a parallel `static-checks` job on Linux (`make lint-c`, `make strict`, `make dev-env`, `make lint`, and `mypy`) alongside the parallel domain jobs (`native-c`, `python-tests`, `evidence-gates`, and `web-site`).
 
 ## Evidence discipline
 
@@ -51,6 +51,9 @@ Commit reproducible evidence rather than large working datasets. Keep curated CS
 Before opening a PR:
 
 ```bash
+make lint-c
+make strict
+make dev-env
 make test
 make cli-test
 make python-test
