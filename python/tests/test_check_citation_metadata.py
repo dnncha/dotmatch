@@ -389,6 +389,63 @@ def test_release_readiness_rejects_mismatched_zenodo_record(monkeypatch):
     assert not checker._doi_resolves("10.5281/zenodo.23043070")
 
 
+def test_doi_resolution_uses_handle_api_when_zenodo_unreachable(monkeypatch):
+    for checker in (_load_checker(), _load_release_checker()):
+        class Response:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, *_args):
+                return (
+                    b'{"responseCode": 1, "handle": "10.5281/zenodo.23043070", '
+                    b'"values": [{"type": "URL", "data": {"format": "string", '
+                    b'"value": "https://zenodo.org/doi/10.5281/zenodo.23043070"}}]}'
+                )
+
+        def urlopen(request, timeout):
+            assert timeout == 10
+            if request.full_url == "https://doi.org/api/handles/10.5281/zenodo.23043070":
+                assert request.get_header("Accept") == "application/json"
+                return Response()
+            raise TimeoutError("simulated upstream timeout")
+
+        monkeypatch.setattr(checker.urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(checker.time, "sleep", lambda _seconds: None)
+
+        assert checker._doi_resolves("10.5281/zenodo.23043070")
+
+
+def test_doi_resolution_rejects_unregistered_handle_api_response(monkeypatch):
+    for checker in (_load_checker(), _load_release_checker()):
+        class Response:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, *_args):
+                return b'{"responseCode": 100, "handle": "10.5281/zenodo.999999999999"}'
+
+        def urlopen(request, timeout):
+            assert timeout == 10
+            if request.full_url == "https://doi.org/api/handles/10.5281/zenodo.999999999999":
+                return Response()
+            raise TimeoutError("simulated upstream timeout")
+
+        monkeypatch.setattr(checker.urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(checker.time, "sleep", lambda _seconds: None)
+
+        assert not checker._doi_resolves("10.5281/zenodo.999999999999")
+
+
 def test_citation_metadata_requires_user_facing_citation_surface(tmp_path):
     checker = _load_checker()
     _write_repo(tmp_path)
