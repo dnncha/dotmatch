@@ -320,3 +320,23 @@ def test_artifact_size_must_be_integer(tmp_path):
     s = seal(tmp_path, fixture(tmp_path))
     s["artifacts"]["guide_deltas.tsv"]["bytes"] = float(s["artifacts"]["guide_deltas.tsv"]["bytes"])
     with pytest.raises(ValueError): review.build_review_data(s, tmp_path)
+
+
+def test_fallback_html_uses_canonical_policy_and_state_labels(tmp_path):
+    document = review.render_sensitivity_report(fixture(tmp_path), tmp_path)
+    fallback = re.search(r'<section id="fallback" class="fallback">(.*?)</section>', document, re.S)[1]
+    for label in (*review.POLICY_LABELS.values(), *review.STATE_LABELS.values()):
+        assert f"<th>{label}</th>" in fallback
+    for raw in ("radius_k1", "best_k1", "<th>none</th>", "<th>exact</th>"):
+        assert raw not in fallback
+
+
+def test_assets_avoid_jargon_british_spelling_and_raw_error_leaks():
+    assets_source = (SOURCE / "sensitivity_review_assets.py").read_text(encoding="utf-8")
+    for forbidden in ("Web Crypto", "record ordinal", "Record ordinal", "reanalysed", "String(error.message||error)"):
+        assert forbidden not in assets_source
+    assert "reanalyzed" in assets_source
+    assert "Row numbers are 1-based" in assets_source
+    assert "Invalid or duplicate row number." in assets_source
+    assert "instanceof ReviewError" in assets_source
+

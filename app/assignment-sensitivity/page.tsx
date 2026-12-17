@@ -9,16 +9,19 @@ import {
   publishedVersion,
 } from "../site-metadata";
 import styles from "../research.module.css";
+import {
+  POLICY_KEYS,
+  POLICY_LABELS,
+  STATE_KEYS,
+  STATE_LABELS,
+  type StateKey,
+} from "../../lib/policy-labels";
 export const metadata = pageMetadata(
   "Assignment sensitivity | DotMatch",
   "Compare exact, radius-one Hamming and best-distance Hamming assignments. View guide counts, read transitions and source artifacts.",
   "assignment-sensitivity",
 );
-const modes = [
-  ["exact", "Exact"],
-  ["radius_k1", "Radius one"],
-  ["best_k1", "Best distance, k=1"],
-] as const;
+const modes = POLICY_KEYS.map((mode) => [mode, POLICY_LABELS[mode]] as const);
 export default function SensitivityPage() {
   return (
     <>
@@ -55,7 +58,7 @@ export default function SensitivityPage() {
           <div className={styles.grid}>
             <article className={styles.card}>
               <h3>1. Compare counts</h3>
-              <p>Exact and Radius k=1 both assign three reads. Their guide counts disagree.</p>
+              <p>{POLICY_LABELS.exact} and {POLICY_LABELS.radius_k1} both assign three reads. Their guide counts disagree.</p>
             </article>
             <article className={styles.card}>
               <h3>2. Select guide_A</h3>
@@ -88,21 +91,20 @@ export default function SensitivityPage() {
               <thead>
                 <tr>
                   <th scope="col">Policy</th>
-                  <th scope="col">Unique</th>
-                  <th scope="col">Ambiguous</th>
-                  <th scope="col">Unmatched</th>
-                  <th scope="col">Invalid</th>
+                  {STATE_KEYS.map((state) => (
+                    <th key={state} scope="col">
+                      {STATE_LABELS[state]}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {modes.map(([mode, label]) => (
                   <tr key={mode}>
                     <th scope="row">{label}</th>
-                    {(["unique", "ambiguous", "none", "invalid"] as const).map(
-                      (state) => (
-                        <td key={state}>{demo.outcomes[mode][state]}</td>
-                      ),
-                    )}
+                    {STATE_KEYS.map((state) => (
+                      <td key={state}>{demo.outcomes[mode][state]}</td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -141,7 +143,7 @@ export default function SensitivityPage() {
                     {modes.map(([mode]) => (
                       <td key={mode}>
                         {record.calls[mode].target_id ??
-                          record.calls[mode].status}
+                          STATE_LABELS[record.calls[mode].status as StateKey]}
                       </td>
                     ))}
                   </tr>
@@ -154,14 +156,14 @@ export default function SensitivityPage() {
           <h2>Matching rules</h2>
           <div className={styles.grid}>
             <article className={styles.card}>
-              <h3>Exact</h3>
+              <h3>{POLICY_LABELS.exact}</h3>
               <p>
                 Count a read only when exactly one target has the same sequence.
                 Duplicate sequences under distinct IDs remain ambiguous.
               </p>
             </article>
             <article className={styles.card}>
-              <h3>Radius one</h3>
+              <h3>{POLICY_LABELS.radius_k1}</h3>
               <p>
                 Count only when one target is within one substitution. An exact
                 read can become ambiguous when another target is a single
@@ -169,7 +171,7 @@ export default function SensitivityPage() {
               </p>
             </article>
             <article className={styles.card}>
-              <h3>Best distance, k=1</h3>
+              <h3>{POLICY_LABELS.best_k1}</h3>
               <p>
                 Count when one target is nearest, allowing at most one
                 substitution. Exact matches beat one-mismatch alternatives;
