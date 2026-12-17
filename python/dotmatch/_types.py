@@ -9,8 +9,9 @@ being cast at each use site.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import IntEnum
-from typing import Final, Literal, Mapping, NamedTuple, Optional, TypedDict, Union
+from typing import Final, Literal, NamedTuple, Optional, TypedDict, Union
 
 
 class MatchStatus(IntEnum):

@@ -14,10 +14,11 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib import resources as importlib_resources
 from pathlib import Path
-from typing import Any, Mapping, Sequence, TypedDict, cast
+from typing import Any, TypedDict, cast
 from urllib.parse import quote
 
 from . import __version__ as PYTHON_PACKAGE_VERSION
@@ -576,6 +577,27 @@ def command_assay(argv: Sequence[str]) -> int:
     new.add_argument("--max-reads", type=int, default=50000)
     new.add_argument("--max-start", type=int, default=32)
 
+    approve = sub.add_parser(
+        "approve",
+        help="review an inferred AssaySpec and promote status from draft to ready",
+    )
+    approve.add_argument("spec")
+    approve.add_argument(
+        "--show",
+        action="store_true",
+        help="print the review summary without modifying assay.toml",
+    )
+    approve.add_argument(
+        "--start",
+        action="store_true",
+        help="promote status to ready and immediately run dotmatch assay start",
+    )
+    approve.add_argument(
+        "--force",
+        action="store_true",
+        help="approve even when inference_report.json contains blocking inference warnings or errors",
+    )
+
     autopsy = sub.add_parser("autopsy", help="diagnose suspicious fixed-window assay runs")
     autopsy.add_argument("spec")
     autopsy.add_argument("--out-dir", required=True)
@@ -616,6 +638,13 @@ def command_assay(argv: Sequence[str]) -> int:
         if args.command == "infer":
             return _command_infer(args)
         assay = load_assay_spec(args.spec)
+        if args.command == "approve":
+            return _command_assay_approve(
+                assay,
+                show=bool(args.show),
+                start=bool(args.start),
+                force=bool(args.force),
+            )
         if args.command == "autopsy":
             run_autopsy(assay, Path(args.out_dir))
             return 0
@@ -642,10 +671,18 @@ def command_assay(argv: Sequence[str]) -> int:
             reliability = _build_reliability_summary(plan, stage="preflight")
             _write_reliability_artifacts(plan, reliability)
             if args.command == "start":
-                print(f"{_spec_user_label(assay.path)}: preflight blocked (draft_assayspec)", file=sys.stderr)
+                spec_label = _spec_user_label(assay.path)
+                approve_cmd = shlex.join(["dotmatch", "assay", "approve", _spec_cli_arg(assay.path)])
+                print(
+                    f"{spec_label}: still in draft review; run `{approve_cmd}` to review and approve before starting.",
+                    file=sys.stderr,
+                )
                 _print_reliability_verdict(plan)
                 return 2
-            raise AssaySpecError("refusing to run draft AssaySpec; review inference report and promote status to 'ready'")
+            approve_cmd = shlex.join(["dotmatch", "assay", "approve", _spec_cli_arg(assay.path)])
+            raise AssaySpecError(
+                f"refusing to run draft AssaySpec; run `{approve_cmd}` to review and promote status to 'ready'"
+            )
         plan = compile_assay_plan(assay)
         if args.command == "plan":
             print(format_plan(plan), end="")
@@ -678,6 +715,226 @@ def command_assay(argv: Sequence[str]) -> int:
     except FileNotFoundError as exc:
         print(f"dotmatch assay: {exc}", file=sys.stderr)
         return 2
+
+
+_NON_BLOCKING_INFERENCE_WARNINGS = {
+    "quickstart requires explicit --accept-inference before execution",
+    "Row-level assignments, ambiguous reads, and unmatched reads are disabled when threads > 1; "
+    "aggregate ambiguity and assignment counts remain in summary.json and sample_qc.tsv.",
+}
+_TOP_LEVEL_DRAFT_STATUS_RE = re.compile(r"^(\s*status\s*=\s*)([\"'])draft\2(\s*(?:#.*)?)$")
+
+
+def _load_spec_inference_report(assay: AssaySpec) -> tuple[dict[str, Any] | None, Path | None]:
+    report_key = assay.data.get("inference_report")
+    if report_key:
+        report_path = _path_from_spec(assay.path, str(report_key), allow_absolute=False, name="inference_report")
+    else:
+        report_path = assay.path.parent / "inference_report.json"
+    if not report_path.exists():
+        return None, None
+    try:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise AssaySpecError(f"{report_path}: invalid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise AssaySpecError(f"{report_path}: inference report must be a JSON object")
+    return data, report_path
+
+
+def format_inference_review_summary(
+    report: Mapping[str, Any] | None,
+    *,
+    assay: AssaySpec | None = None,
+) -> str:
+    """Format inferred window, warnings, and sample-to-FASTQ mapping for CLI review."""
+    lines: list[str] = []
+    chosen = report.get("chosen") if isinstance(report, Mapping) else None
+    if isinstance(chosen, Mapping) and "start" in chosen and "length" in chosen:
+        orientation = str(chosen.get("orientation") or "forward")
+        parts = [
+            f"start={chosen['start']}",
+            f"length={chosen['length']}",
+            f"orientation={orientation}",
+        ]
+        if "assignment_rate" in chosen:
+            rate_pct = float(chosen["assignment_rate"]) * 100.0
+            if "unique" in chosen and "sampled_reads" in chosen:
+                parts.append(
+                    f"match_rate={rate_pct:.1f}% ({int(chosen['unique'])}/{int(chosen['sampled_reads'])} sampled reads)"
+                )
+            else:
+                parts.append(f"match_rate={rate_pct:.1f}%")
+        lines.append("Inferred window: " + ", ".join(parts))
+    elif assay is not None and isinstance(assay.data.get("extract"), Mapping):
+        extract = assay.data["extract"]
+        orientation = str(extract.get("orientation") or "forward")
+        start = extract.get("start", "?")
+        length = extract.get("length", "?")
+        lines.append(
+            f"Configured window (no inference_report.json): start={start}, length={length}, orientation={orientation}"
+        )
+    else:
+        lines.append("Inferred window: unavailable")
+
+    raw_warnings = report.get("warnings", []) if isinstance(report, Mapping) else []
+    warnings = [str(item) for item in raw_warnings] if isinstance(raw_warnings, list) else []
+    raw_errors = report.get("errors", []) if isinstance(report, Mapping) else []
+    errors = [str(item) for item in raw_errors] if isinstance(raw_errors, list) else []
+    if errors:
+        lines.append("Errors:")
+        for error in errors:
+            lines.append(f"  - {error}")
+    if warnings:
+        lines.append("Warnings:")
+        for warning in warnings:
+            lines.append(f"  - {warning}")
+    else:
+        lines.append("Warnings: none")
+
+    sample_rows: list[tuple[str, str]] = []
+    raw_samples = report.get("samples", []) if isinstance(report, Mapping) else []
+    if isinstance(raw_samples, list) and raw_samples:
+        for entry in raw_samples:
+            if isinstance(entry, Mapping):
+                sample_rows.append((str(entry.get("sample_id", "")), str(entry.get("fastq", ""))))
+    elif assay is not None:
+        if isinstance(assay.data.get("samples"), list):
+            for entry in assay.data["samples"]:
+                if isinstance(entry, Mapping):
+                    sample_rows.append((str(entry.get("id", "")), str(entry.get("fastq", ""))))
+        elif assay.data.get("reads"):
+            sample_rows.append(("sample", str(assay.data["reads"])))
+
+    if sample_rows:
+        id_width = max(len("sample_id"), max(len(sample_id) for sample_id, _ in sample_rows))
+        lines.append(f"Samples ({len(sample_rows)}):")
+        lines.append(f"  {'sample_id'.ljust(id_width)}  fastq")
+        for sample_id, fastq in sample_rows:
+            lines.append(f"  {sample_id.ljust(id_width)}  {fastq}")
+    else:
+        lines.append("Samples (0): none")
+
+    return "\n".join(lines)
+
+
+def _blocking_inference_errors(report: Mapping[str, Any] | None) -> list[str]:
+    if report is None:
+        return []
+    reasons: list[str] = []
+    raw_errors = report.get("errors")
+    if isinstance(raw_errors, list):
+        for item in raw_errors:
+            text = str(item).strip()
+            if text:
+                reasons.append(text)
+    chosen = report.get("chosen")
+    if not isinstance(chosen, Mapping) or "start" not in chosen or "length" not in chosen:
+        reasons.append("inference_report.json has no chosen window")
+    else:
+        if "assignment_rate" in chosen and float(chosen["assignment_rate"]) < 0.80:
+            reasons.append(f"best candidate assignment_rate is below 0.80 ({float(chosen['assignment_rate']) * 100.0:.1f}%)")
+        if "score_margin" in chosen and float(chosen["score_margin"]) < 0.10:
+            reasons.append(f"best candidate is not well separated from the next candidate (score_margin={float(chosen['score_margin']):.3f})")
+    raw_warnings = report.get("warnings")
+    if isinstance(raw_warnings, list):
+        for item in raw_warnings:
+            text = str(item).strip()
+            if not text or text in _NON_BLOCKING_INFERENCE_WARNINGS:
+                continue
+            if text.startswith("best candidate assignment_rate is below") and any("assignment_rate is below" in r for r in reasons):
+                continue
+            if ("not well separated" in text) and any("not well separated" in r for r in reasons):
+                continue
+            reasons.append(text)
+    return reasons
+
+
+def _promote_assay_status_to_ready(assay: AssaySpec) -> bool:
+    """Safely update top-level status = "draft" to "ready" while preserving TOML comments and formatting."""
+    if assay.status == "ready":
+        return False
+    original = assay.path.read_text(encoding="utf-8")
+    updated_lines: list[str] = []
+    replaced = False
+    in_table = False
+    for raw_line in original.splitlines(keepends=True):
+        ending = ""
+        if raw_line.endswith("\r\n"):
+            body, ending = raw_line[:-2], "\r\n"
+        elif raw_line.endswith("\n"):
+            body, ending = raw_line[:-1], "\n"
+        else:
+            body = raw_line
+        if not in_table and body.lstrip().startswith("["):
+            in_table = True
+        if not in_table and not replaced:
+            match = _TOP_LEVEL_DRAFT_STATUS_RE.match(body)
+            if match:
+                body = f"{match.group(1)}{match.group(2)}ready{match.group(2)}{match.group(3)}"
+                replaced = True
+        updated_lines.append(body + ending)
+    if not replaced:
+        raise AssaySpecError(
+            f'{assay.path}: could not locate top-level `status = "draft"` entry to promote safely'
+        )
+    new_text = "".join(updated_lines)
+    try:
+        parsed = tomllib.loads(new_text)
+    except tomllib.TOMLDecodeError as exc:
+        raise AssaySpecError(f"{assay.path}: refused to write invalid TOML after status update: {exc}") from exc
+    if not isinstance(parsed, dict) or parsed.get("status") != "ready":
+        raise AssaySpecError(f"{assay.path}: status promotion verification failed")
+    with assay.path.open("w", encoding="utf-8", newline="") as fh:
+        fh.write(new_text)
+    return True
+
+
+def _command_assay_approve(
+    assay: AssaySpec,
+    *,
+    show: bool,
+    start: bool,
+    force: bool,
+) -> int:
+    if show and start:
+        raise AssaySpecError("--show cannot be combined with --start")
+    report, report_path = _load_spec_inference_report(assay)
+    spec_label = _spec_user_label(assay.path)
+    spec_arg = _spec_cli_arg(assay.path)
+    print(f"AssaySpec: {spec_label} (status: {assay.status})")
+    if report_path is not None:
+        print(f"Inference report: {_spec_user_label(report_path)}")
+    print(format_inference_review_summary(report, assay=assay))
+    if show:
+        if assay.status == "draft":
+            approve_cmd = shlex.join(["dotmatch", "assay", "approve", spec_arg])
+            print(f"No files modified. Approve with: {approve_cmd}")
+        else:
+            print("No files modified. Status is already ready.")
+        return 0
+    if assay.status == "draft":
+        blocking = _blocking_inference_errors(report)
+        if blocking and not force:
+            print(f"{spec_label}: refusing to approve due to blocking inference issues:", file=sys.stderr)
+            for reason in blocking:
+                print(f"  - {reason}", file=sys.stderr)
+            force_cmd = shlex.join(["dotmatch", "assay", "approve", spec_arg, "--force"])
+            print(
+                f"Review the window/orientation in {spec_label} and inference_report.json, "
+                f"or pass `--force` (`{force_cmd}`) to approve anyway.",
+                file=sys.stderr,
+            )
+            return 2
+        _promote_assay_status_to_ready(assay)
+        print(f'Approved {spec_label}: updated status from "draft" to "ready".')
+    else:
+        print(f"{spec_label}: status is already ready.")
+    if start:
+        return command_assay(["start", str(assay.path)])
+    start_cmd = shlex.join(["dotmatch", "assay", "start", spec_arg])
+    print(f"Run: {start_cmd}")
+    return 0
 
 
 def _command_new(args: argparse.Namespace) -> int:
@@ -1859,13 +2116,6 @@ def _autopsy_trigger_reasons(plan: AssayPlan) -> list[str]:
     return reasons
 
 
-def _float(value: Any) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def _required_float(row: Mapping[str, Any], key: str) -> float:
     value = row.get(key)
     if value is None or value == "":
@@ -2702,12 +2952,6 @@ def _write_manifest(plan: AssayPlan, manifest: Mapping[str, Any]) -> None:
     _write_assay_report(plan, manifest)
 
 
-def _write_preflight_reliability(plan: AssayPlan) -> dict[str, Any]:
-    summary = _build_reliability_summary(plan, stage="preflight")
-    _write_reliability_artifacts(plan, summary)
-    return summary
-
-
 def _publish_reliability_summary(
     plan: AssayPlan,
     summary: dict[str, Any],
@@ -3214,6 +3458,7 @@ def _base_reliability_findings(plan: AssayPlan, stage: str) -> list[dict[str, st
     reliability = plan.spec.reliability
     if plan.spec.status == "draft":
         severity = "blocked" if _blocks_on_draft_inference(plan.spec) else _threshold_severity(plan.spec)
+        approve_cmd = shlex.join(["dotmatch", "assay", "approve", _spec_cli_arg(plan.spec.path)])
         findings.append(
             _finding(
                 "draft_assayspec",
@@ -3223,8 +3468,8 @@ def _base_reliability_findings(plan: AssayPlan, stage: str) -> list[dict[str, st
                 "status",
                 plan.spec.status,
                 "ready",
-                "Production reliability profile refuses draft inferred AssaySpec files.",
-                "Review the inference report and promote status to ready before production runs.",
+                "This assay project is still in draft review and must be approved before counting.",
+                f'Run `{approve_cmd}` to review the inferred settings and promote status to "ready".',
                 str(plan.spec.path),
             )
         )
@@ -3738,6 +3983,13 @@ def _spec_user_label(spec_path: Path) -> str:
         return spec_path.name
 
 
+def _spec_cli_arg(spec_path: Path) -> str:
+    try:
+        return spec_path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except (OSError, ValueError):
+        return str(spec_path)
+
+
 def _user_facing_path(plan: AssayPlan, path: str | Path) -> str:
     value = Path(path)
     anchor = plan.spec.path.parent.resolve()
@@ -3759,9 +4011,10 @@ def _reliability_next_step(plan: AssayPlan, summary: Mapping[str, Any]) -> str:
     if status == "needs_review":
         return f"Review {report} before downstream analysis."
     if status == "blocked" and str(summary.get("spec_status", "")) == "draft":
+        approve_cmd = shlex.join(["dotmatch", "assay", "approve", _spec_cli_arg(plan.spec.path)])
         return (
-            'Promote status to "ready" in assay.toml after reviewing inference_report.json and '
-            f"{fixes}."
+            f'Run `{approve_cmd}` to review the inferred settings and promote status to "ready" '
+            f"(or inspect {fixes})."
         )
     if plan.artifacts["assay_fixes"].exists():
         return f"Apply edits from {fixes}, then rerun dotmatch assay start or ./run.sh."
@@ -3799,7 +4052,8 @@ def _finish_assay_preflight(
         print(f"{spec_label}: {verb} failed ({reason})", file=sys.stderr)
         _print_reliability_verdict(plan)
         return _reliability_exit_code(status)
-    label = f"{verb} blocked ({reason})" if reason else f"{verb} blocked"
+    display_reason = "draft review required" if reason == "draft_assayspec" else reason
+    label = f"{verb} blocked ({display_reason})" if display_reason else f"{verb} blocked"
     print(f"{spec_label}: {label}", file=sys.stderr)
     _print_reliability_verdict(plan)
     return _reliability_exit_code(status)
@@ -3840,8 +4094,9 @@ def _print_reliability_verdict(plan: AssayPlan, *, label: str = "", include_next
     print(f"{prefix}: {status}" + (f" — {hint}" if hint else ""), file=sys.stderr)
     for finding in _top_actionable_findings(summary):
         finding_id = str(finding.get("finding_id", "finding"))
+        display_id = "draft review" if finding_id == "draft_assayspec" else finding_id
         sample_id = str(finding.get("sample_id", ""))
-        finding_label = f"{finding_id} ({sample_id})" if sample_id else finding_id
+        finding_label = f"{display_id} ({sample_id})" if sample_id else display_id
         detail = str(finding.get("recommended_action") or finding.get("message") or "").strip()
         if detail:
             print(f"finding: {finding_label}: {detail}", file=sys.stderr)

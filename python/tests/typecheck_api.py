@@ -9,8 +9,9 @@ mypy's ``warn_unused_ignores`` proves the checker rejects them.
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterator
+from typing import TYPE_CHECKING
 
 if sys.version_info >= (3, 11):
     from typing import assert_type

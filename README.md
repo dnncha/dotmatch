@@ -64,7 +64,7 @@ Keep downstream statistics in your existing pipeline. DotMatch is not a genome a
 
 Prepare a guide CSV or TSV with target sequences alongside your FASTQ files. Keep biological sample names distinct from sequencing filenames; see the [first-run tutorial](https://dotmatch.readthedocs.io/en/latest/tutorials/crispr-count-first-run.html) for column formats and a worked example.
 
-Initialize a draft assay project:
+Initialize a draft assay project (prints the inferred guide window, orientation, warnings, and sample-to-FASTQ table):
 
 ```bash
 dotmatch crispr quickstart \
@@ -73,10 +73,10 @@ dotmatch crispr quickstart \
   --out crispr_screen/
 ```
 
-Review `crispr_screen/inference_report.json` and `assay.toml` to confirm the guide window, orientation, library, and sample files. Change `status = "draft"` to `status = "ready"` in `assay.toml`, then run the count and generate a portable review handoff:
+Confirm the printed guide window, orientation, warnings, and sample mapping (or inspect them later with `dotmatch assay approve crispr_screen/assay.toml --show`), then approve the draft, run the count, and generate a portable review handoff:
 
 ```bash
-dotmatch assay start crispr_screen/assay.toml
+dotmatch assay approve crispr_screen/assay.toml --start
 
 # Package config, QC, methods, and checksums without raw FASTQs:
 dotmatch assay handoff crispr_screen/assay.toml

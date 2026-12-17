@@ -55,6 +55,7 @@ struct qdaln_index {
     size_t n_targets;
     size_t n_nonencodable;
     size_t n_foldable;
+    uint64_t encodable_len_mask;
 };
 
 #define QDALN_HASH_EMPTY SIZE_MAX
@@ -435,8 +436,8 @@ int qdaln_edit_distance_myers64(const char *pattern, size_t pattern_len,
     uint64_t eqq[QDALN_MYERS_MAX_WORDS];
     uint64_t xvv[QDALN_MYERS_MAX_WORDS];
     uint64_t xhh[QDALN_MYERS_MAX_WORDS];
-    uint64_t phh[QDALN_MYERS_MAX_WORDS];
-    uint64_t mhh[QDALN_MYERS_MAX_WORDS];
+    uint64_t phh[QDALN_MYERS_MAX_WORDS] = {0};
+    uint64_t mhh[QDALN_MYERS_MAX_WORDS] = {0};
     uint64_t suml[QDALN_MYERS_MAX_WORDS];
 
     for (size_t j = 0; j < text_len; ++j) {
@@ -951,6 +952,7 @@ qdaln_index *qdaln_index_build(const char *const *targets, const size_t *target_
         idx->targets[i][target_lens[i]] = '\0';
         idx->encodable[i] = (unsigned char)dna2_code(idx->targets[i], target_lens[i], &idx->codes[i]);
         if (idx->encodable[i]) {
+            idx->encodable_len_mask |= UINT64_C(1) << target_lens[i];
             size_t slot = code_hash(idx->codes[i], target_lens[i], idx->hash_cap);
             idx->hash_next[i] = idx->hash_heads[slot];
             idx->hash_heads[slot] = i;
@@ -1628,10 +1630,12 @@ typedef struct k2_exact_visit_ctx {
     int *best_tie_count;
     qdaln_index_stats *stats;
     int stop_on_ambiguous;
+    uint64_t len_mask;
 } k2_exact_visit_ctx;
 
 static int visit_k2_exact_code(uint64_t code, size_t len, void *ctx) {
     k2_exact_visit_ctx *v = (k2_exact_visit_ctx *)ctx;
+    if (len > 32 || ((v->len_mask >> len) & 1ULL) == 0) return 0;
     if (index_visit_exact_seed_candidates(v->index, code, len, v->seen, v->read, v->read_len, 2,
                                           v->result, v->best_tie_count, v->stats,
                                           v->stop_on_ambiguous) != 0) {
@@ -1641,9 +1645,78 @@ static int visit_k2_exact_code(uint64_t code, size_t len, void *ctx) {
 }
 
 static int visit_k2_first_edit_code(uint64_t code, size_t len, void *ctx) {
-    int rc = visit_k2_exact_code(code, len, ctx);
-    if (rc != 0) return rc;
     return index_visit_one_edit_codes(code, len, visit_k2_exact_code, ctx);
+}
+
+typedef struct k2_short_edit_list {
+    uint64_t codes[128];
+    unsigned char lens[128];
+    size_t count;
+} k2_short_edit_list;
+
+static int collect_k2_first_edit_code(uint64_t code, size_t len, void *ctx) {
+    k2_short_edit_list *list = (k2_short_edit_list *)ctx;
+    unsigned char ulen = (unsigned char)len;
+    for (size_t i = 0; i < list->count; ++i) {
+        if (list->lens[i] == ulen && list->codes[i] == code) return 0;
+    }
+    if (list->count < sizeof(list->codes) / sizeof(list->codes[0])) {
+        list->codes[list->count] = code;
+        list->lens[list->count] = ulen;
+        ++list->count;
+    }
+    return 0;
+}
+
+static int index_visit_k2_pigeonhole_candidates(const qdaln_index *index, const char *read, size_t read_len,
+                                                uint64_t read_code, candidate_seen *seen,
+                                                qdaln_match_result *result, int *best_tie_count,
+                                                qdaln_index_stats *stats, int stop_on_ambiguous) {
+    if (!index->hamming_seed_ready || index->hamming_seed_hash_cap == 0) return 0;
+    size_t min_len = read_len > 2 ? read_len - 2 : 0;
+    if (min_len < 12) min_len = 12;
+    size_t max_len = read_len + 2 <= 32 ? read_len + 2 : 32;
+    if (min_len > max_len) return 0;
+
+    for (size_t target_len = min_len; target_len <= max_len; ++target_len) {
+        if (((index->encodable_len_mask >> target_len) & 1ULL) == 0) continue;
+        int delta = (int)read_len - (int)target_len;
+        int abs_delta = delta < 0 ? -delta : delta;
+        int slack = (2 - abs_delta) / 2;
+        for (size_t seed_id = 0; seed_id < 3; ++seed_id) {
+            size_t s_i = 0;
+            size_t seed_len = 0;
+            hamming_seed_partition(target_len, 3, seed_id, &s_i, &seed_len);
+            if (seed_len > read_len) continue;
+            int a = (int)s_i;
+            int b = a + delta;
+            int r_lo = a < b ? a : b;
+            int r_hi = a > b ? a : b;
+            int r_min = r_lo - slack;
+            int r_max = r_hi + slack;
+            if (r_min < 0) r_min = 0;
+            int max_valid_r = (int)(read_len - seed_len);
+            if (r_max > max_valid_r) r_max = max_valid_r;
+            unsigned char seed_key = hamming_seed_key(3, seed_id);
+            for (int r_start = r_min; r_start <= r_max; ++r_start) {
+                uint64_t seed_code = code_segment_qd(read_code, (size_t)r_start, seed_len);
+                size_t slot = hamming_seed_hash(seed_code, seed_len, seed_key, index->hamming_seed_hash_cap);
+                for (size_t e = index->hamming_seed_heads[slot]; e < index->hamming_seed_heads[slot + 1U]; ++e) {
+                    const qdaln_hamming_seed_entry *entry = &index->hamming_seeds[e];
+                    if (entry->seed_id != seed_key || entry->seed_len != (unsigned char)seed_len ||
+                        entry->code != seed_code || entry->target_len != (unsigned char)target_len) {
+                        continue;
+                    }
+                    if (index_verify_seed_candidate(index, entry->target_index, seen, read, read_len, 2,
+                                                    result, best_tie_count, stats) != 0) {
+                        return -1;
+                    }
+                    if (ambiguity_settled(stop_on_ambiguous, *best_tie_count, result)) return 1;
+                }
+            }
+        }
+    }
+    return 0;
 }
 
 static int lengths_within_radius(size_t a_len, size_t b_len, int k) {
@@ -1679,34 +1752,68 @@ static int index_assign_neighbor_two_impl(const qdaln_index *index, const char *
     int best_tie_count = 0;
     *result = empty_match_result(QDALN_MATCH_NONE);
 
-    k2_exact_visit_ctx ctx = {index, &seen, read, read_len, result, &best_tie_count, stats, stop_on_ambiguous};
+    k2_exact_visit_ctx ctx = {index, &seen, read, read_len, result, &best_tie_count, stats,
+                              stop_on_ambiguous, index->encodable_len_mask};
     int rc = visit_k2_exact_code(read_code, read_len, &ctx);
     if (rc < 0) {
         candidate_seen_free(&seen);
         return 0;
     }
     if (rc > 0) goto done;
-    ctx.stop_on_ambiguous = stop_once_tied_within(stop_on_ambiguous, 1);
-    rc = index_visit_one_edit_codes(read_code, read_len, visit_k2_exact_code, &ctx);
+    if (stop_on_ambiguous && result->best_distance == 0) goto done;
+
+    int remaining_stop = stop_once_tied_within(stop_on_ambiguous, 1);
+    rc = index_visit_k2_pigeonhole_candidates(index, read, read_len, read_code, &seen, result,
+                                              &best_tie_count, stats, remaining_stop);
     if (rc < 0) {
         candidate_seen_free(&seen);
         return 0;
     }
     if (rc > 0) goto done;
+
     rc = index_scan_nonencodable_seed_candidates(index, &seen, read, read_len, 2, result, &best_tie_count,
-                                                stats, ctx.stop_on_ambiguous);
+                                                 stats, remaining_stop);
     if (rc < 0) {
         candidate_seen_free(&seen);
         return 0;
     }
     if (rc > 0) goto done;
-    ctx.stop_on_ambiguous = stop_once_tied_within(stop_on_ambiguous, 2);
-    rc = index_visit_one_edit_codes(read_code, read_len, visit_k2_first_edit_code, &ctx);
-    if (rc < 0) {
-        candidate_seen_free(&seen);
-        return 0;
+
+    size_t min_len = read_len > 2 ? read_len - 2 : 0;
+    size_t max_len = read_len + 2 <= 32 ? read_len + 2 : 32;
+    uint64_t short_mask = 0;
+    if (min_len < 12) {
+        size_t short_max = max_len < 11 ? max_len : 11;
+        for (size_t target_len = min_len; target_len <= short_max; ++target_len) {
+            short_mask |= UINT64_C(1) << target_len;
+        }
+        short_mask &= index->encodable_len_mask;
     }
-    if (rc > 0) goto done;
+    if (short_mask != 0) {
+        k2_short_edit_list first_edits;
+        first_edits.count = 0;
+        (void)index_visit_one_edit_codes(read_code, read_len, collect_k2_first_edit_code, &first_edits);
+        ctx.len_mask = short_mask;
+        ctx.stop_on_ambiguous = remaining_stop;
+        for (size_t i = 0; i < first_edits.count; ++i) {
+            rc = visit_k2_exact_code(first_edits.codes[i], first_edits.lens[i], &ctx);
+            if (rc < 0) {
+                candidate_seen_free(&seen);
+                return 0;
+            }
+            if (rc > 0) goto done;
+        }
+        if (stop_on_ambiguous && result->best_distance == 1) goto done;
+        ctx.stop_on_ambiguous = stop_once_tied_within(stop_on_ambiguous, 2);
+        for (size_t i = 0; i < first_edits.count; ++i) {
+            rc = visit_k2_first_edit_code(first_edits.codes[i], first_edits.lens[i], &ctx);
+            if (rc < 0) {
+                candidate_seen_free(&seen);
+                return 0;
+            }
+            if (rc > 0) goto done;
+        }
+    }
 
 done:
     index_finalize_result(result, best_tie_count);
@@ -1759,7 +1866,7 @@ static int index_assign_single_unknown_two(const qdaln_index *index, const char 
     int have_deleted = read_len > 0 && code_without_base(read, read_len, bad_pos, &deleted_code);
 
     k2_exact_visit_ctx ctx = {index, &seen, read, read_len, result, &best_tie_count, stats,
-                              stop_once_tied_within(stop_on_ambiguous, 1)};
+                              stop_once_tied_within(stop_on_ambiguous, 1), index->encodable_len_mask};
     for (size_t b = 0; b < 4; ++b) {
         rc = visit_k2_exact_code(base_codes[b], read_len, &ctx);
         if (rc < 0) {
@@ -1815,7 +1922,8 @@ static int index_assign_neighbor_two_long_read(const qdaln_index *index, const c
     int best_tie_count = 0;
     *result = empty_match_result(QDALN_MATCH_NONE);
 
-    k2_exact_visit_ctx ctx = {index, &seen, read, read_len, result, &best_tie_count, stats, 0};
+    k2_exact_visit_ctx ctx = {index, &seen, read, read_len, result, &best_tie_count, stats, 0,
+                              index->encodable_len_mask};
     if (read_len == 33) {
         for (size_t drop = 0; drop < read_len; ++drop) {
             uint64_t code = 0;

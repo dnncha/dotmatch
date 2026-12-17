@@ -5,10 +5,11 @@ import csv
 import gzip
 import re
 import zlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Sequence, TextIO, cast
+from typing import TextIO, cast
 
 from ._types import CrisprCountMatrix, GuideCount
 from ._validation import identifier

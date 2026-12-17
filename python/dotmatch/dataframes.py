@@ -1,8 +1,9 @@
 """Explicit dataframe and sparse AnnData adapters; no optional imports at startup."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence, cast
+from typing import Any, cast
 
 from ._types import AssignmentPolicy, Metric, TargetRow
 from ._validation import identifier, named_targets, sequence

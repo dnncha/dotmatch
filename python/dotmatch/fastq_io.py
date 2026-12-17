@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import gzip
 import zlib
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator, NamedTuple, TextIO
+from typing import Any, NamedTuple, TextIO
 
 NATIVE_MAX_READ_BASES = 8191
 _NATIVE_SPACE = " \t\n\r\v\f"

@@ -4869,7 +4869,7 @@ static int count_sample_sequence(count_sample_job *job, const char *seq, size_t 
     observed[0] = '\0';
     ++job->stats->total;
     count_progress_tick(job->progress);
-    int best_exact_shortcut = job->k == 1 &&
+    int best_exact_shortcut = (job->k == 1 || job->k == 2) &&
             job->assignment_policy == AMBIGUITY_POLICY_BEST && job->assignments == NULL &&
             job->ambiguous_out == NULL && job->unmatched_out == NULL;
     int handled = 0;
@@ -9616,7 +9616,7 @@ static int write_bcl_block_result(const bcl_block_result *result, gzFile *sample
 }
 
 static int parse_mismatches(const char *s, int *k1, int *k2) {
-    char *comma = strchr(s, ',');
+    const char *comma = strchr(s, ',');
     if (comma == NULL) {
         int k = 0;
         if (parse_int_value(s, &k) != 0) return -1;
