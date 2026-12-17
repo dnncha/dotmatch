@@ -2017,7 +2017,6 @@ def test_assay_approve_show_and_promote_preserves_comments(tmp_path: Path) -> No
     )
     spec.write_text(original_text, encoding="utf-8")
 
-    # --show prints summary and leaves status = "draft" unchanged
     show_rc = _run_cli(["assay", "approve", str(spec), "--show"])
     assert show_rc.returncode == 0, show_rc.stderr
     assert "Inferred window: start=2, length=4, orientation=forward" in show_rc.stdout
@@ -2026,7 +2025,6 @@ def test_assay_approve_show_and_promote_preserves_comments(tmp_path: Path) -> No
     assert "reads/sample_a.fastq" in show_rc.stdout
     assert spec.read_text(encoding="utf-8") == original_text
 
-    # approve promotes status to ready while preserving comments and formatting
     approve_rc = _run_cli(["assay", "approve", str(spec)])
     assert approve_rc.returncode == 0, approve_rc.stderr
     updated_text = spec.read_text(encoding="utf-8")
@@ -2034,7 +2032,6 @@ def test_assay_approve_show_and_promote_preserves_comments(tmp_path: Path) -> No
     assert "# Give replicate samples the same condition" in updated_text
     assert 'targets = "inputs/targets.tsv"' in updated_text
 
-    # idempotent when already ready
     second_rc = _run_cli(["assay", "approve", str(spec)])
     assert second_rc.returncode == 0, second_rc.stderr
     assert "status is already ready" in second_rc.stdout
