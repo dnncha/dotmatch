@@ -11,38 +11,50 @@ export type SafetyReport = {
   witnesses: { observation: string; candidate_count: number; target_ids: string[]; ids_truncated: boolean }[];
   witnesses_truncated: boolean; limitations: string[];
 };
-function validatedTargets(input: readonly Target[]): Target[] {
+function validatedTargets(input: readonly Target[], lineNumbers?: readonly number[]): Target[] {
   if (!input.length) throw new Error("Add at least one target sequence.");
-  if (input.length > LIMITS.targets) throw new Error(`This browser audit accepts at most ${LIMITS.targets} targets. Use dotmatch audit for a larger library; do not sample it to claim library-wide safety.`);
+  if (input.length > LIMITS.targets) throw new Error(`This browser audit accepts at most ${LIMITS.targets.toLocaleString("en-US")} targets. Use dotmatch audit for a larger library; do not sample it to claim library-wide safety.`);
   const ids = new Set<string>();
   const length = input[0].sequence.length;
-  const targets = input.map(({ id, sequence }) => {
-    if (!id || id.length > 120 || !/^[\x20-\x7e]+$/.test(id)) throw new Error("Target IDs must contain 1–120 printable ASCII characters.");
-    if (ids.has(id)) throw new Error(`Duplicate target ID: ${id}. Give each row a distinct ID; duplicate sequences may remain for review.`);
+  const targets = input.map(({ id, sequence }, index) => {
+    const line = lineNumbers?.[index];
+    const location = line !== undefined ? `Line ${line}` : `Target ${index + 1}`;
+    const label = line !== undefined ? `Line ${line} (${id})` : id;
+    if (!id || id.length > 120 || !/^[\x20-\x7e]+$/.test(id)) {
+      const detail = id ? ` (${JSON.stringify(id.slice(0, 40))})` : "";
+      throw new Error(`${location}${detail}: target IDs must contain 1–120 printable ASCII characters.`);
+    }
+    if (ids.has(id)) throw new Error(`${line !== undefined ? `Line ${line}: ` : ""}Duplicate target ID: ${id}. Give each row a distinct ID; duplicate sequences may remain for review.`);
     ids.add(id);
-    if (!/^[ACGT]+$/.test(sequence)) throw new Error(`${id}: use A, C, G and T only. N and other ambiguity codes are not silently discarded.`);
-    if (sequence.length < LIMITS.minLength || sequence.length > LIMITS.maxLength) throw new Error(`${id}: sequences must be 8–32 bases long.`);
-    if (sequence.length !== length) throw new Error("All sequences must have the same length for this Hamming audit. Use the native workflow for other matching rules.");
+    if (!/^[ACGT]+$/.test(sequence)) throw new Error(`${label}: use A, C, G and T only. N and other ambiguity codes are not silently discarded.`);
+    if (sequence.length < LIMITS.minLength || sequence.length > LIMITS.maxLength) throw new Error(`${label}: sequence is ${sequence.length} bases; sequences must be ${LIMITS.minLength}–${LIMITS.maxLength} bases long.`);
+    if (sequence.length !== length) throw new Error(`${label}: sequence length is ${sequence.length}, expected ${length}. All sequences must have the same length for this Hamming audit. Use the native workflow for other matching rules.`);
     return { id, sequence };
   });
   return targets.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 /** One sequence per line or unquoted two-column TSV/CSV, with an optional header. */
 export function parseLibrary(text: string): Target[] {
-  if (text.length > LIMITS.characters) throw new Error("Input is too large for this browser audit. Use a two-column library with at most 2,000 targets.");
-  const lines = text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/).filter(line => line.trim().length > 0);
+  if (text.length > LIMITS.characters) throw new Error(`Input exceeds the ${LIMITS.characters.toLocaleString("en-US")}-character browser audit limit. Use dotmatch audit for larger libraries.`);
+  const rawLines = text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
+  const lines: { lineNumber: number; line: string }[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    if (rawLines[i].trim().length > 0) lines.push({ lineNumber: i + 1, line: rawLines[i] });
+  }
   if (!lines.length) throw new Error("Paste a library or load the synthetic example.");
   const targets: Target[] = [];
-  for (const [index, line] of lines.entries()) {
-    if (line.includes('"')) throw new Error("Quoted CSV is not supported here. Export an unquoted target_id / sequence TSV, or use the native workflow.");
+  const lineNumbers: number[] = [];
+  for (const [index, { lineNumber, line }] of lines.entries()) {
+    if (line.includes('"')) throw new Error(`Line ${lineNumber}: quoted CSV is not supported here. Export an unquoted target_id / sequence TSV, or use the native workflow.`);
     const fields = line.includes("\t") ? line.split("\t") : line.includes(",") ? line.split(",") : [line];
     const cells = fields.map(field => field.trim());
     if (index === 0 && ((cells.length === 1 && /^(sequence|seq)$/i.test(cells[0])) || (cells.length === 2 && /^(target_id|id|guide_id|barcode_id)$/i.test(cells[0]) && /^(sequence|seq)$/i.test(cells[1])))) continue;
-    if (cells.length !== 1 && cells.length !== 2) throw new Error(`Row ${index + 1}: use one sequence or exactly two columns: target_id and sequence.`);
+    if (cells.length !== 1 && cells.length !== 2) throw new Error(`Line ${lineNumber}: use one sequence or exactly two columns: target_id and sequence.`);
     targets.push({ id: cells.length === 2 ? cells[0] : `target_${String(targets.length + 1).padStart(4, "0")}`, sequence: cells[cells.length - 1].toUpperCase() });
-    if (targets.length > LIMITS.targets) throw new Error(`This browser audit accepts at most ${LIMITS.targets} targets. Use dotmatch audit for the complete library.`);
+    lineNumbers.push(lineNumber);
+    if (targets.length > LIMITS.targets) throw new Error(`Line ${lineNumber}: this browser audit accepts at most ${LIMITS.targets.toLocaleString("en-US")} targets. Use dotmatch audit for the complete library.`);
   }
-  return validatedTargets(targets);
+  return validatedTargets(targets, lineNumbers);
 }
 /** Yields progress so browser callers can return control to the event loop. */
 export function* auditLibrary(input: readonly Target[]): Generator<Progress, SafetyReport, unknown> {

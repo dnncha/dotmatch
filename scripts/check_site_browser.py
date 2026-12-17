@@ -64,10 +64,10 @@ def main():
                 page.set_viewport_size({"width": 390, "height": 844})
                 page.goto(origin + "/dotmatch/", wait_until="networkidle")
                 for label, expected in [
-                    ("Exact", "unique"),
-                    ("Ambiguous", "ambiguous"),
-                    ("Unmatched", "unmatched"),
-                    ("Short read", "invalid"),
+                    ("Exact", "Unique"),
+                    ("Ambiguous", "Ambiguous"),
+                    ("Unmatched", "Unmatched"),
+                    ("Short read", "Invalid window"),
                 ]:
                     button = page.get_by_role("button", name=label, exact=True)
                     button.click()

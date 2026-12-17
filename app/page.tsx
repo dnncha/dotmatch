@@ -13,6 +13,7 @@ import {
 import { AssignmentDemo } from "./assignment-demo";
 import { InstallCommand } from "./install-command";
 import { GuideCounterBenchmark } from "./guide-counter-benchmark";
+import { POLICY_KEYS, POLICY_LABELS, STATE_LABELS } from "../lib/policy-labels";
 import styles from "./home.module.css";
 
 const structuredData = {
@@ -53,11 +54,9 @@ const structuredData = {
   ],
 };
 
-const policyRows = [
-  ["exact", "Exact"],
-  ["radius_k1", "One target within k=1"],
-  ["best_k1", "Nearest target, k=1"],
-] as const;
+const policyRows = POLICY_KEYS.map(
+  (key) => [key, POLICY_LABELS[key]] as const,
+);
 
 export default function Home() {
   return (
@@ -180,9 +179,9 @@ export default function Home() {
                   <thead>
                     <tr>
                       <th scope="col">Matching rule</th>
-                      <th scope="col">Unique</th>
-                      <th scope="col">Ambiguous</th>
-                      <th scope="col">Unmatched</th>
+                      <th scope="col">{STATE_LABELS.unique}</th>
+                      <th scope="col">{STATE_LABELS.ambiguous}</th>
+                      <th scope="col">{STATE_LABELS.none}</th>
                     </tr>
                   </thead>
                   <tbody>
