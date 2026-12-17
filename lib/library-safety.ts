@@ -131,7 +131,6 @@ function parseDelimitedRecords(text: string, delimiter: "," | "\t"): { rowNumber
   }
   return rows;
 }
-/** Parse one-column sequence lists, 2/3-column tables, or quoted CSV/TSV tables with CLI headers. */
 export function parseLibraryWithMeta(text: string, options?: ParseOptions): ParsedLibrary {
   if (text.length > LIMITS.characters) throw new Error(`Input exceeds the ${LIMITS.characters.toLocaleString("en-US")}-character browser audit limit. Use dotmatch audit for larger libraries.`);
   const stripped = text.replace(/^\uFEFF/, "");
@@ -205,11 +204,9 @@ export function parseLibraryWithMeta(text: string, options?: ParseOptions): Pars
   }
   return { targets: validatedTargets(targets, lineNumbers), ignoredColumns, delimiter };
 }
-/** One sequence per line, 2/3-column TSV/CSV, or quoted CSV/TSV with optional CLI headers. */
 export function parseLibrary(text: string, options?: ParseOptions): Target[] {
   return parseLibraryWithMeta(text, options).targets;
 }
-/** Format filtered per-target audit rows as a spreadsheet-safe TSV file. */
 export function formatTargetsTsv(rows: readonly TargetAudit[]): string {
   const hasGenes = rows.some(row => Boolean(row.gene));
   const escapeCell = (value: string, isText = false) => {
