@@ -2754,7 +2754,6 @@ if "$DOTMATCH_BIN" count --targets "$TMPDIR/half_header_targets.tsv" --reads "$T
 fi
 grep 'header names an ID or sequence column but not both' "$TMPDIR/half_header.err" >/dev/null
 
-# Double-buffered I/O + dynamic sample queue determinism across threads 1, 2, 4
 python3 - "$TMPDIR" <<'PY'
 import gzip, pathlib, random, sys
 
@@ -2800,7 +2799,6 @@ def write_gz(path, n_reads, seed, corrupt_after=None):
                 gz.write(b"@bad_record\nACGTACGTACGTACGTACGT\n+\nSHORT\n")
                 break
 
-# >131,072 reads exercises multiple 65,536-read double-buffered chunks
 write_gz(tmp / "mt_large.fastq.gz", 140000, 1)
 write_gz(tmp / "mt_small_a.fastq.gz", 3000, 2)
 write_gz(tmp / "mt_small_b.fastq.gz", 1500, 3)
@@ -2809,7 +2807,6 @@ write_gz(tmp / "mt_corrupt.fastq.gz", 80000, 5, corrupt_after=70000)
 PY
 
 for metric in hamming levenshtein; do
-  # Single-sample gzipped determinism across threads 1, 2, 4
   for t in 1 2 4; do
     "$DOTMATCH_BIN" count \
       --targets "$TMPDIR/mt_targets.tsv" \
@@ -2826,7 +2823,6 @@ for metric in hamming levenshtein; do
   diff -u "$TMPDIR/mt_single_${metric}_t1.tsv" "$TMPDIR/mt_single_${metric}_t2.tsv"
   diff -u "$TMPDIR/mt_single_${metric}_t1.tsv" "$TMPDIR/mt_single_${metric}_t4.tsv"
 
-  # Skewed 4-sample gzipped (unsorted sizes) across threads 1, 2, 4
   for t in 1 2 4; do
     "$DOTMATCH_BIN" count \
       --targets "$TMPDIR/mt_targets.tsv" \
@@ -2845,7 +2841,6 @@ for metric in hamming levenshtein; do
   diff -u "$TMPDIR/mt_skew4_${metric}_t1.tsv" "$TMPDIR/mt_skew4_${metric}_t2.tsv"
   diff -u "$TMPDIR/mt_skew4_${metric}_t1.tsv" "$TMPDIR/mt_skew4_${metric}_t4.tsv"
 
-  # Skewed 2-sample gzipped (reads.count < threads) across threads 1, 2, 4
   for t in 1 2 4; do
     "$DOTMATCH_BIN" count \
       --targets "$TMPDIR/mt_targets.tsv" \
@@ -2862,7 +2857,6 @@ for metric in hamming levenshtein; do
   diff -u "$TMPDIR/mt_skew2_${metric}_t1.tsv" "$TMPDIR/mt_skew2_${metric}_t2.tsv"
   diff -u "$TMPDIR/mt_skew2_${metric}_t1.tsv" "$TMPDIR/mt_skew2_${metric}_t4.tsv"
 
-  # Malformed gzipped FASTQ mid-stream under --threads 4 must exit cleanly without deadlock
   if "$DOTMATCH_BIN" count \
     --targets "$TMPDIR/mt_targets.tsv" \
     --reads "$TMPDIR/mt_corrupt.fastq.gz" --sample-label corrupt \

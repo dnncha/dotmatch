@@ -4399,7 +4399,7 @@ typedef struct count_chunk_pool {
     count_chunk_worker *workers;
 
     seq_buffer bufs[2];
-    int slot_state[2]; /* 0 = EMPTY (owned by producer), 1 = READY (queued/processing by workers) */
+    int slot_state[2];
     size_t active_slot;
     size_t active_done;
     unsigned long long generation;
