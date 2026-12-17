@@ -2,7 +2,7 @@
   "version": "0.8.0",
   "tag": "v0.8.0",
   "authorized": true,
-  "request": "Ship DotMatch 0.8.0 with the MCP server and typed public surface through all configured channels after the exact main commit passes release acceptance, including aligned scientific citation surfaces and the Bioconda handoff. Require release-request changes to trigger every path-filtered workflow needed for the exact main commit.",
+  "request": "Ship DotMatch 0.8.0 with the MCP server and documentation through all configured channels after the exact main commit passes release acceptance, including aligned scientific citation surfaces and the Bioconda handoff. Require release-request changes to trigger every path-filtered workflow needed for the exact main commit.",
   "publication_channels": [
     "GitHub Releases",
     "PyPI",

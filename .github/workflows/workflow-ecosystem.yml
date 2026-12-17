@@ -23,6 +23,9 @@ on:
       - "pyproject.toml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   workflow-ecosystem:
     name: Nextflow, nf-test, Snakemake, Galaxy, MultiQC

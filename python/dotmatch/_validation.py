@@ -9,13 +9,9 @@ from typing import Any, cast
 C_INT_MAX = (1 << (ctypes.sizeof(ctypes.c_int) * 8 - 1)) - 1
 
 
-def _is_bool(value: object) -> bool:
-    return isinstance(value, bool) or type(value).__name__ in ("bool", "bool_")
-
-
 def integer(value: object, name: str, *, minimum: int = 0, maximum: int = C_INT_MAX) -> int:
     """Accept integer scalars, never booleans, rounding, or C integer wrapping."""
-    if _is_bool(value):
+    if isinstance(value, bool) or type(value).__name__ in ("bool", "bool_"):
         raise TypeError(f"{name} must be an integer, not a boolean")
     try:
         result = operator.index(cast(Any, value))
@@ -35,7 +31,7 @@ def identifier(value: object, name: str = "identifier") -> str:
     else:
         # In-memory integer labels are useful, but None/NaN/float coercion is not.
         try:
-            if _is_bool(value):
+            if isinstance(value, bool) or type(value).__name__ in ("bool", "bool_"):
                 raise TypeError
             result = str(operator.index(cast(Any, value)))
         except TypeError as exc:

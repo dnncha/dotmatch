@@ -12,6 +12,7 @@ from typing import Optional
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
+MULTI_JOB_READ_ONLY_WORKFLOWS = ("release.yml", "pages.yml")
 
 REQUIRED_FILES = [
     "README.md",
@@ -360,6 +361,63 @@ def check_release_workflow(root: Path, result: AuditResult) -> None:
     result.passed.append("release checksum manifest contains only downloadable artifacts")
 
 
+def _top_level_permissions_block(workflow: str) -> Optional[list[str]]:
+    lines = workflow.splitlines()
+    for idx, raw_line in enumerate(lines):
+        match = re.match(r"^permissions\s*:(.*)$", raw_line)
+        if not match:
+            continue
+        block: list[str] = []
+        inline = match.group(1).split("#", 1)[0].strip()
+        if inline:
+            block.append(inline)
+        for sub_line in lines[idx + 1 :]:
+            stripped = sub_line.split("#", 1)[0].strip()
+            if not stripped:
+                continue
+            if not sub_line[0].isspace():
+                break
+            block.append(stripped)
+        return block
+    return None
+
+
+def check_workflow_permissions(root: Path, result: AuditResult) -> None:
+    failures_before = len(result.failures)
+    workflows_dir = root / ".github" / "workflows"
+    if not workflows_dir.is_dir():
+        result.failures.append(".github/workflows directory is missing")
+        return
+
+    workflows = sorted(workflows_dir.glob("*.yml"))
+    if not workflows:
+        result.failures.append(".github/workflows must contain workflow files")
+        return
+
+    for path in workflows:
+        relative = rel(path, root)
+        try:
+            workflow = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            result.failures.append(f"{relative} could not be read: {exc}")
+            continue
+
+        block = _top_level_permissions_block(workflow)
+        if not block:
+            result.failures.append(f"{relative} must declare a top-level permissions block")
+            continue
+
+        if path.name in MULTI_JOB_READ_ONLY_WORKFLOWS:
+            for entry in block:
+                if entry == "write-all" or re.search(r":\s*write\b", entry):
+                    result.failures.append(
+                        f"{relative} must not declare top-level write permissions ({entry})"
+                    )
+
+    if len(result.failures) == failures_before:
+        result.passed.append("workflow token permissions are explicitly scoped")
+
+
 def _require_text(path: Path, needles: list[str], result: AuditResult) -> None:
     rel_path = path.relative_to(path.parents[1]).as_posix() if path.parent.name == "docs" else path.name
     try:
@@ -538,6 +596,7 @@ def audit(root: Path) -> AuditResult:
     check_pull_request_template(root, result)
     check_pages_workflow(root, result)
     check_release_workflow(root, result)
+    check_workflow_permissions(root, result)
     check_open_core_governance(root, result)
     check_repository_tree(root, result)
     check_no_local_absolute_paths(root, result)
