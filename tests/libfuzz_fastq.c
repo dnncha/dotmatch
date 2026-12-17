@@ -9,7 +9,12 @@ static char libfuzz_path[512];
 static int libfuzz_write(const uint8_t *data, size_t size) {
     if (libfuzz_path[0] == '\0') {
         const char *tmp = getenv("TMPDIR");
-        snprintf(libfuzz_path, sizeof(libfuzz_path), "%s/dotmatch-libfuzz-%ld.fastq", tmp != NULL && *tmp ? tmp : "/tmp", (long)getpid());
+        int n = snprintf(libfuzz_path, sizeof(libfuzz_path), "%s/dotmatch-libfuzz-%ld.fastq",
+                         tmp != NULL && *tmp ? tmp : "/tmp", (long)getpid());
+        if (n < 0 || (size_t)n >= sizeof(libfuzz_path)) {
+            libfuzz_path[0] = '\0';
+            return -1;
+        }
     }
     FILE *f = fopen(libfuzz_path, "wb");
     if (f == NULL) return -1;
