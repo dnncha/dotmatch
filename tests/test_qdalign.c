@@ -1148,16 +1148,15 @@ static void assert_status_matches_oracle(qdaln_match_result status_res, qdaln_ma
 }
 
 static void levenshtein_k2_pigeonhole_and_early_exit_tests(void) {
-    /* 1. Exact early exit in status mode at k=2 with nearby d=1 and d=2 decoys. */
     {
         const char *targets[] = {
-            "ACGTACGTACGTACGTACGT",  /* 0: exact match */
-            "TCGTACGTACGTACGTACGT",  /* 1: d=1 sub */
-            "ACGTACGTACGTACGTACG",   /* 2: d=1 del */
-            "ACGTACGTACGTACGTACGTA", /* 3: d=1 ins */
-            "TTGTACGTACGTACGTACGT",  /* 4: d=2 sub */
-            "ACGTACGTACGTACGTAC",    /* 5: d=2 del */
-            "GGGGGGGGGGGGGGGGGGGG",  /* 6: far */
+            "ACGTACGTACGTACGTACGT",
+            "TCGTACGTACGTACGTACGT",
+            "ACGTACGTACGTACGTACG",
+            "ACGTACGTACGTACGTACGTA",
+            "TTGTACGTACGTACGTACGT",
+            "ACGTACGTACGTACGTAC",
+            "GGGGGGGGGGGGGGGGGGGG",
         };
         const size_t n_targets = sizeof(targets) / sizeof(targets[0]);
         size_t target_lens[sizeof(targets) / sizeof(targets[0])];
@@ -1190,35 +1189,34 @@ static void levenshtein_k2_pigeonhole_and_early_exit_tests(void) {
         qdaln_index_free(idx);
     }
 
-    /* 2. Variable-length indels (L_R - L_T in -2..+2) at 20 bp and 30 bp. */
     {
         const char *targets[] = {
-            "GCTAGCTAGCATCGATCGAT",           /* 0: 20 bp */
-            "ATCGATCGATCGATCGATCGATCGATCGAT", /* 1: 30 bp */
-            "CCCCCCCCCCCCCCCCCCCC",           /* 2: 20 bp decoy */
-            "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTT", /* 3: 30 bp decoy */
+            "GCTAGCTAGCATCGATCGAT",
+            "ATCGATCGATCGATCGATCGATCGATCGAT",
+            "CCCCCCCCCCCCCCCCCCCC",
+            "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
         };
         const size_t n_targets = sizeof(targets) / sizeof(targets[0]);
         size_t target_lens[sizeof(targets) / sizeof(targets[0])];
         for (size_t i = 0; i < n_targets; ++i) target_lens[i] = strlen(targets[i]);
 
         const char *reads[] = {
-            "TAGCTAGCATCGATCGAT",               /* L_R - L_T = -2 (del 2 at start, 20 bp) */
-            "GCTAGCTAGCATCGATCG",               /* L_R - L_T = -2 (del 2 at end, 20 bp) */
-            "GCTAGTAGCTCGATCGAT",               /* L_R - L_T = -2 (del 2 in middle, 20 bp) */
-            "GCTAGCTAGCATCGATCGT",              /* L_R - L_T = -1 (del 1, 20 bp) */
-            "ACTAGCTAGCATCGATCGT",              /* L_R - L_T = -1 (del 1 + sub 1, 20 bp) */
-            "ACTAGCTAGCATCGATCGAA",             /* L_R - L_T =  0 (2 subs, 20 bp) */
-            "CTAGCTAGCATCGATCGATA",             /* L_R - L_T =  0 (1 del + 1 ins, 20 bp) */
-            "AGCTAGCTAGCATCGATCGAT",            /* L_R - L_T = +1 (ins 1 at start, 20 bp) */
-            "AGCTAGCTAGCATCGATCGAC",            /* L_R - L_T = +1 (ins 1 + sub 1, 20 bp) */
-            "AAGCTAGCTAGCATCGATCGAT",           /* L_R - L_T = +2 (ins 2 at start, 20 bp) */
-            "GCTAGCTAGCATCGATCGATTT",           /* L_R - L_T = +2 (ins 2 at end, 20 bp) */
-            "GCTAGCTAGCAATCGATCGAAT",           /* L_R - L_T = +2 (ins 2 across middle, 20 bp) */
-            "CGATCGATCGATCGATCGATCGATCGAT",     /* L_R - L_T = -2 (30 bp) */
-            "TTATCGATCGATCGATCGATCGATCGATCGAT", /* L_R - L_T = +2 (30 bp) */
-            "ATCGATCGATCGTTCGATCGATCGATCGAA",   /* L_R - L_T =  0 (2 subs, 30 bp) */
-            "AAAAAAAAAAAAAAAAAAAA",             /* d > 2 (NONE) */
+            "TAGCTAGCATCGATCGAT",
+            "GCTAGCTAGCATCGATCG",
+            "GCTAGTAGCTCGATCGAT",
+            "GCTAGCTAGCATCGATCGT",
+            "ACTAGCTAGCATCGATCGT",
+            "ACTAGCTAGCATCGATCGAA",
+            "CTAGCTAGCATCGATCGATA",
+            "AGCTAGCTAGCATCGATCGAT",
+            "AGCTAGCTAGCATCGATCGAC",
+            "AAGCTAGCTAGCATCGATCGAT",
+            "GCTAGCTAGCATCGATCGATTT",
+            "GCTAGCTAGCAATCGATCGAAT",
+            "CGATCGATCGATCGATCGATCGATCGAT",
+            "TTATCGATCGATCGATCGATCGATCGATCGAT",
+            "ATCGATCGATCGTTCGATCGATCGATCGAA",
+            "AAAAAAAAAAAAAAAAAAAA",
         };
         const size_t n_reads = sizeof(reads) / sizeof(reads[0]);
         size_t read_lens[sizeof(reads) / sizeof(reads[0])];
@@ -1246,26 +1244,24 @@ static void levenshtein_k2_pigeonhole_and_early_exit_tests(void) {
         qdaln_index_free(idx);
     }
 
-    /* 3. Tie handling: d=2 ties must not mask a unique d=1 hit in status mode,
-     *    and d=1 / d=2 ties must report AMBIGUOUS accurately. */
     {
         const char *targets[] = {
-            "GGAAACCCGGGTTTAAACCC", /* 0: d=2 from read 0 (matches seed 1 & 2) */
-            "TTAAACCCGGGTTTAAACCC", /* 1: d=2 from read 0 (matches seed 1 & 2) */
-            "CAAAACCCGGGTTTAAACCC", /* 2: d=1 from read 0 (only matches seed 1 & 2, later index) */
-            "ACGTACGTACGTACGTACAA", /* 3: d=2 tie for read 1 */
-            "ACGTACGTACGTACGTACCA", /* 4: d=2 tie for read 1 */
-            "TGCATGCATGCATGCATGCA", /* 5: d=1 tie for read 2 */
-            "TGCATGCATGCATGCATGCG", /* 6: d=1 tie for read 2 */
+            "GGAAACCCGGGTTTAAACCC",
+            "TTAAACCCGGGTTTAAACCC",
+            "CAAAACCCGGGTTTAAACCC",
+            "ACGTACGTACGTACGTACAA",
+            "ACGTACGTACGTACGTACCA",
+            "TGCATGCATGCATGCATGCA",
+            "TGCATGCATGCATGCATGCG",
         };
         const size_t n_targets = sizeof(targets) / sizeof(targets[0]);
         size_t target_lens[sizeof(targets) / sizeof(targets[0])];
         for (size_t i = 0; i < n_targets; ++i) target_lens[i] = strlen(targets[i]);
 
         const char *reads[] = {
-            "AAAAACCCGGGTTTAAACCC", /* d=1 to target 2, d=2 to targets 0 and 1 */
-            "ACGTACGTACGTACGTACGT", /* d=2 tie between targets 3 and 4 */
-            "TGCATGCATGCATGCATGCT", /* d=1 tie between targets 5 and 6 */
+            "AAAAACCCGGGTTTAAACCC",
+            "ACGTACGTACGTACGTACGT",
+            "TGCATGCATGCATGCATGCT",
         };
         const size_t n_reads = sizeof(reads) / sizeof(reads[0]);
         size_t read_lens[] = {20, 20, 20};
@@ -1289,35 +1285,34 @@ static void levenshtein_k2_pigeonhole_and_early_exit_tests(void) {
         qdaln_index_free(idx);
     }
 
-    /* 4. Short targets under 12 bp and mixed <12 / >=12 target libraries. */
     {
         const char *targets[] = {
-            "",                     /* 0: len 0 */
-            "A",                    /* 1: len 1 */
-            "ACGT",                 /* 2: len 4 */
-            "ACGTACGT",             /* 3: len 8 */
-            "ACGTACGTAC",           /* 4: len 10 */
-            "ACGTACGTACG",          /* 5: len 11 */
-            "TTTTACGTACGT",         /* 6: len 12 */
-            "GGGGACGTACGTA",        /* 7: len 13 */
-            "TTTTNTTTT",            /* 8: len 9 non-ACGT */
+            "",
+            "A",
+            "ACGT",
+            "ACGTACGT",
+            "ACGTACGTAC",
+            "ACGTACGTACG",
+            "TTTTACGTACGT",
+            "GGGGACGTACGTA",
+            "TTTTNTTTT",
         };
         const size_t n_targets = sizeof(targets) / sizeof(targets[0]);
         size_t target_lens[sizeof(targets) / sizeof(targets[0])];
         for (size_t i = 0; i < n_targets; ++i) target_lens[i] = strlen(targets[i]);
 
         const char *reads[] = {
-            "",                 /* exact len 0 */
-            "AA",               /* d=1 from len 1, d=2 from len 0 */
-            "AGGT",             /* d=1 from len 4 */
-            "CGTA",             /* d=2 from len 4 */
-            "ACGTACGT",         /* exact len 8 */
-            "ACGTACGTACGT",     /* len 12: d=2 from len 10 (target 4) & d=1 from len 11 (target 5) */
-            "ACGTACGTACGGG",    /* len 13: d=2 from len 11 (target 5) */
-            "TTTTACGTAC",       /* len 10: d=2 from len 12 (target 6) */
-            "GGGGACGTACG",      /* len 11: d=2 from len 13 (target 7) */
-            "TTTTATTTT",        /* len 9: d=1 from non-ACGT target 8 */
-            "CCCCCCCCCC",       /* len 10: NONE */
+            "",
+            "AA",
+            "AGGT",
+            "CGTA",
+            "ACGTACGT",
+            "ACGTACGTACGT",
+            "ACGTACGTACGGG",
+            "TTTTACGTAC",
+            "GGGGACGTACG",
+            "TTTTATTTT",
+            "CCCCCCCCCC",
         };
         const size_t n_reads = sizeof(reads) / sizeof(reads[0]);
         size_t read_lens[sizeof(reads) / sizeof(reads[0])];
