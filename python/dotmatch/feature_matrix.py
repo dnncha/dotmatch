@@ -16,9 +16,10 @@ import os
 import shutil
 import tempfile
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Optional, Sequence, TextIO, TypedDict, cast
+from typing import Any, Optional, TextIO, TypedDict, cast
 
 from ._types import AssignmentPolicy, MatchStatus, Metric, TargetRow
 from .core import (

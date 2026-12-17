@@ -436,8 +436,8 @@ int qdaln_edit_distance_myers64(const char *pattern, size_t pattern_len,
     uint64_t eqq[QDALN_MYERS_MAX_WORDS];
     uint64_t xvv[QDALN_MYERS_MAX_WORDS];
     uint64_t xhh[QDALN_MYERS_MAX_WORDS];
-    uint64_t phh[QDALN_MYERS_MAX_WORDS];
-    uint64_t mhh[QDALN_MYERS_MAX_WORDS];
+    uint64_t phh[QDALN_MYERS_MAX_WORDS] = {0};
+    uint64_t mhh[QDALN_MYERS_MAX_WORDS] = {0};
     uint64_t suml[QDALN_MYERS_MAX_WORDS];
 
     for (size_t j = 0; j < text_len; ++j) {

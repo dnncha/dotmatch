@@ -13,7 +13,8 @@ import random
 import statistics
 import tempfile
 import time
-from typing import Callable, Sequence
+from collections.abc import Sequence
+from typing import Callable
 
 import dotmatch as dm
 

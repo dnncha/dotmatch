@@ -29,5 +29,14 @@ test('deterministic report is invariant to input row order',()=>{const p=panel('
 test('all 65,536 eight-base observations checked against independent distance oracle',()=>{const universe=Array.from({length:4**8},(_,n)=>n.toString(4).padStart(8,'0').replace(/[0-3]/g,d=>'ACGT'[Number(d)]));verify(panel('AAAAAAAA','CAAAAAAA','CCAAAAAA','CCCAAAAA','ACGTACGT','ACGTACGA','AAAAAAAA'),universe);});
 test('90 seeded clustered panels at 8,20,32 bases agree with independent oracle',()=>{let state=12345;const rand=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state;};for(const length of [8,20,32])for(let n=0;n<30;n++){const first=Array.from({length},()=> 'ACGT'[rand()%4]).join('');const sequences=[first];for(let j=0;j<7;j++){const chars=[...first];for(let k=0;k<j%4;k++)chars[rand()%length]='ACGT'[rand()%4];sequences.push(chars.join(''));}verify(panel(...sequences));}});
 test('maximum supported panel is complete and yields progress',()=>{const p=Array.from({length:LIMITS.targets},(_,i)=>({id:`t${i}`,sequence:i.toString(4).padStart(32,'0').replace(/[0-3]/g,d=>'ACGT'[Number(d)])}));const it=auditLibrary(p);let yields=0;for(;;){const n=it.next();if(n.done){assert.equal(n.value.targets.length,LIMITS.targets);assert(yields>20);break;}assert(n.value.completed<=n.value.total);yields++;}});
-test('oversize input is rejected rather than truncated or sampled',()=>{assert.throws(()=>parseLibrary('A'.repeat(LIMITS.characters+1)));assert.throws(()=>run(Array.from({length:2001},(_,i)=>({id:`t${i}`,sequence:'AAAAAAAA'}))));});
+test('oversize input is rejected rather than truncated or sampled',()=>{assert.throws(()=>parseLibrary('A'.repeat(LIMITS.characters+1)),/400,000-character/);assert.throws(()=>run(Array.from({length:2001},(_,i)=>({id:`t${i}`,sequence:'AAAAAAAA'}))),/2,000 targets/);});
+test('validation errors report true 1-based line numbers, target IDs, and sequence lengths',()=>{
+  assert.throws(()=>parseLibrary('   \n\n'),/^Error: Paste a library or load the synthetic example\.$/);
+  assert.throws(()=>parseLibrary('target_id\tsequence\n\n\tACGTACGT'),/Line 3:.*1–120 printable ASCII/);
+  assert.throws(()=>parseLibrary('target_id\tsequence\n\n"a",ACGTACGT'),/Line 3:.*quoted CSV/i);
+  assert.throws(()=>parseLibrary('target_id\tsequence\n\ng1\tACGTACGT\n\ng2\tACGTACGTA'),/Line 5 \(g2\):.*9.*expected 8/);
+  assert.throws(()=>parseLibrary('\n\ng_short\tACGT'),/Line 3 \(g_short\):.*4 bases.*8–32 bases/);
+  assert.throws(()=>parseLibrary('target_id\tsequence\n\ng1\tACGTACGT\n\ng1\tTGCATGCA'),/Line 5: Duplicate target ID: g1/);
+  assert.throws(()=>parseLibrary('target_id\tsequence\n\ng1\tACGTACGT\n\ng_bad\tACGTNCGT'),/Line 5 \(g_bad\):.*A, C, G and T/);
+});
 test('witness bounds and explicit scientific scope survive serialization',()=>{const r=run(Array.from({length:20},(_,i)=>({id:`t${i}`,sequence:'AAAAAAAA'})));assert.equal(r.witnesses.length,12);assert(r.witnesses_truncated);assert(r.witnesses.every(w=>w.ids_truncated&&w.target_ids.length===8));assert.equal(JSON.parse(JSON.stringify(r)).evidence_level,'exact_combinatorial_audit');assert(r.limitations.some(x=>x.includes('not observed sequencing error rates')));});

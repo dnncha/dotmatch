@@ -12,10 +12,11 @@ import shutil
 import subprocess
 import sys
 from collections import defaultdict
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Iterable, Iterator, Sequence, TextIO, cast
+from typing import TextIO, cast
 
 from . import __version__
 from ._types import CrisprCountMatrix, require_float
@@ -98,13 +99,6 @@ def _read_targets(path: str | Path) -> list[Target]:
     from .target_io import read_target_table
 
     return [Target(row.target_id, row.sequence, row.gene) for row in read_target_table(path)]
-
-
-def _looks_like_header(cols: Sequence[str]) -> bool:
-    normalized = {c.strip().lower() for c in cols[:3]}
-    return bool(normalized & {"target_id", "guide_id", "barcode_id"}) and bool(
-        normalized & {"target_seq", "guide_seq", "barcode_seq", "sequence", "seq"}
-    )
 
 
 def _iter_fastq(path: str | Path) -> Iterator[ReadRecord]:
@@ -1813,11 +1807,6 @@ def _read_crispr_count_matrix(path: str | Path) -> CrisprCountMatrix:
     from .count_io import read_crispr_count_matrix
 
     return read_crispr_count_matrix(path)
-
-
-def _parse_count_value(text: str, guide_id: str, sample: str) -> int:
-    from .count_io import parse_count_value
-    return parse_count_value(text, guide_id, sample)
 
 
 def _read_sample_qc(path: str | Path) -> dict[str, dict[str, float | str]]:

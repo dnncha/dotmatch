@@ -5,18 +5,17 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 from dotmatch import __version__
 from dotmatch import cli as _engine_cli
-from dotmatch.assayscript import AssayScriptError, load_and_compile, write_compiled_plan
 from dotmatch.assayruntime import run_compiled_plan
+from dotmatch.assayscript import AssayScriptError, load_and_compile, write_compiled_plan
 from dotmatch.assaysim import simulate_panel
-from dotmatch.core import load_targets
 from dotmatch.assaywatch import WatchThresholds, watch_jsonl
 from dotmatch.calibration_io import decode_tsv, fit_model_tsv, read_model, write_model
-
+from dotmatch.core import load_targets
 
 _SHORTCUTS = {"new", "infer", "check", "plan", "run", "start"}
 
