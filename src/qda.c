@@ -1322,6 +1322,25 @@ static void count_progress_tick(count_progress *progress) {
     pthread_mutex_unlock(&progress->lock);
 }
 
+static void count_progress_add(count_progress *progress, unsigned long long delta) {
+    if (progress == NULL || !progress->enabled || delta == 0) return;
+    pthread_mutex_lock(&progress->lock);
+    unsigned long long prev = progress->reads_done;
+    progress->reads_done += delta;
+    unsigned long long total = progress->reads_done;
+    double now = seconds_now();
+    unsigned long long interval = (unsigned long long)progress->interval_reads;
+    int crossed_interval = (prev / interval) != (total / interval);
+    if (crossed_interval || now - progress->last_report_seconds >= 5.0) {
+        unsigned long long reported = crossed_interval ? ((prev / interval) + 1) * interval : total;
+        double elapsed = now - progress->start_seconds;
+        double rate = elapsed > 0.0 ? (double)reported / elapsed : 0.0;
+        fprintf(stderr, "dotmatch: %s: %llu reads (%.0f reads/s)\n", progress->sample_label, reported, rate);
+        progress->last_report_seconds = now;
+    }
+    pthread_mutex_unlock(&progress->lock);
+}
+
 static void count_progress_finish(count_progress *progress) {
     if (progress == NULL || !progress->enabled || progress->reads_done == 0) return;
     pthread_mutex_lock(&progress->lock);
@@ -4355,6 +4374,272 @@ static int select_guide_counter_offsets(size_t target_start, size_t range,
     return 0;
 }
 
+#define COUNT_CHUNK_READS 65536
+
+static int count_sample_sequence(count_sample_job *job, const char *seq, size_t seq_len, const char *qual,
+                                 const char *read_id);
+
+struct count_chunk_pool;
+
+typedef struct count_chunk_worker {
+    struct count_chunk_pool *pool;
+    size_t worker_index;
+    count_sample_job job;
+    count_dirty_slots dirty_slots;
+    count_stats local_stats;
+    int rc;
+} count_chunk_worker;
+
+typedef struct count_chunk_pool {
+    const count_sample_job *base_job;
+    int direct_hamming;
+    size_t n_workers;
+    size_t launched;
+    pthread_t *thread_ids;
+    count_chunk_worker *workers;
+
+    seq_buffer bufs[2];
+    int slot_state[2]; /* 0 = EMPTY (owned by producer), 1 = READY (queued/processing by workers) */
+    size_t active_slot;
+    size_t active_done;
+    unsigned long long generation;
+    int work_active;
+    int eof;
+    int error;
+
+    pthread_mutex_t lock;
+    pthread_cond_t cond_work;
+    pthread_cond_t cond_slot_free;
+} count_chunk_pool;
+
+static void *count_chunk_worker_main(void *arg) {
+    count_chunk_worker *w = (count_chunk_worker *)arg;
+    count_chunk_pool *pool = w->pool;
+    unsigned long long seen_gen = 0;
+
+    for (;;) {
+        pthread_mutex_lock(&pool->lock);
+        while (!pool->error &&
+               !(pool->work_active && pool->generation != seen_gen) &&
+               !(pool->eof && !pool->work_active)) {
+            pthread_cond_wait(&pool->cond_work, &pool->lock);
+        }
+        if (pool->error || (pool->eof && !pool->work_active)) {
+            pthread_mutex_unlock(&pool->lock);
+            break;
+        }
+        seen_gen = pool->generation;
+        size_t slot = pool->active_slot;
+        const seq_buffer *buf = &pool->bufs[slot];
+        size_t count = buf->count;
+        char **items = buf->items;
+        size_t *lens = buf->lens;
+        pthread_mutex_unlock(&pool->lock);
+
+        size_t start = (count * w->worker_index) / pool->n_workers;
+        size_t end = (count * (w->worker_index + 1)) / pool->n_workers;
+        int local_rc = 0;
+        if (pool->direct_hamming) {
+            for (size_t i = start; i < end; ++i) {
+                if (direct_hamming_count_seq(&w->job, items[i], lens[i]) != 0) {
+                    local_rc = 1;
+                    break;
+                }
+            }
+        } else {
+            for (size_t i = start; i < end; ++i) {
+                if (count_sample_sequence(&w->job, items[i], lens[i], NULL, NULL) != 0) {
+                    local_rc = 1;
+                    break;
+                }
+            }
+        }
+
+        pthread_mutex_lock(&pool->lock);
+        if (local_rc != 0) {
+            w->rc = 1;
+            pool->error = 1;
+            pthread_cond_broadcast(&pool->cond_work);
+            pthread_cond_signal(&pool->cond_slot_free);
+            pthread_mutex_unlock(&pool->lock);
+            break;
+        }
+        if (pool->error) {
+            pthread_mutex_unlock(&pool->lock);
+            break;
+        }
+        ++pool->active_done;
+        if (pool->active_done == pool->n_workers) {
+            size_t completed_reads = pool->bufs[slot].count;
+            pool->slot_state[slot] = 0;
+            pool->active_slot = 1 - slot;
+            pool->active_done = 0;
+            if (pool->slot_state[pool->active_slot] == 1 && !pool->error) {
+                pool->work_active = 1;
+                ++pool->generation;
+                pthread_cond_broadcast(&pool->cond_work);
+            } else {
+                pool->work_active = 0;
+                if (pool->eof) {
+                    pthread_cond_broadcast(&pool->cond_work);
+                }
+            }
+            pthread_cond_signal(&pool->cond_slot_free);
+            pthread_mutex_unlock(&pool->lock);
+            count_progress_add(pool->base_job->progress, (unsigned long long)completed_reads);
+        } else {
+            pthread_mutex_unlock(&pool->lock);
+        }
+    }
+    return NULL;
+}
+
+static int count_chunk_pool_init(count_chunk_pool *pool, const count_sample_job *base_job,
+                                 size_t n_workers, int direct_hamming) {
+    memset(pool, 0, sizeof(*pool));
+    pool->base_job = base_job;
+    pool->direct_hamming = direct_hamming;
+    pool->n_workers = n_workers;
+    if (pthread_mutex_init(&pool->lock, NULL) != 0) return -1;
+    if (pthread_cond_init(&pool->cond_work, NULL) != 0) {
+        pthread_mutex_destroy(&pool->lock);
+        return -1;
+    }
+    if (pthread_cond_init(&pool->cond_slot_free, NULL) != 0) {
+        pthread_cond_destroy(&pool->cond_work);
+        pthread_mutex_destroy(&pool->lock);
+        return -1;
+    }
+
+    if (reserve_seq_buffer(&pool->bufs[0], COUNT_CHUNK_READS) != 0 ||
+        reserve_seq_buffer(&pool->bufs[1], COUNT_CHUNK_READS) != 0) {
+        free_seq_buffer(&pool->bufs[0]);
+        free_seq_buffer(&pool->bufs[1]);
+        pthread_cond_destroy(&pool->cond_slot_free);
+        pthread_cond_destroy(&pool->cond_work);
+        pthread_mutex_destroy(&pool->lock);
+        return -1;
+    }
+
+    pool->thread_ids = (pthread_t *)calloc(n_workers, sizeof(pthread_t));
+    pool->workers = (count_chunk_worker *)calloc(n_workers, sizeof(count_chunk_worker));
+    if (pool->thread_ids == NULL || pool->workers == NULL) {
+        free(pool->thread_ids);
+        free(pool->workers);
+        free_seq_buffer(&pool->bufs[0]);
+        free_seq_buffer(&pool->bufs[1]);
+        pthread_cond_destroy(&pool->cond_slot_free);
+        pthread_cond_destroy(&pool->cond_work);
+        pthread_mutex_destroy(&pool->lock);
+        return -1;
+    }
+
+    int init_rc = 0;
+    for (size_t t = 0; t < n_workers; ++t) {
+        pool->workers[t].pool = pool;
+        pool->workers[t].worker_index = t;
+        pool->workers[t].job = *base_job;
+        pool->workers[t].job.sample_index = 0;
+        pool->workers[t].job.stats = &pool->workers[t].local_stats;
+        pool->workers[t].job.dirty_slots = &pool->workers[t].dirty_slots;
+        pool->workers[t].job.assignments = NULL;
+        pool->workers[t].job.ambiguous_out = NULL;
+        pool->workers[t].job.unmatched_out = NULL;
+        pool->workers[t].job.progress = NULL;
+        if (pthread_create(&pool->thread_ids[t], NULL, count_chunk_worker_main, &pool->workers[t]) != 0) {
+            init_rc = -1;
+            break;
+        }
+        ++pool->launched;
+    }
+
+    if (init_rc != 0) {
+        pthread_mutex_lock(&pool->lock);
+        pool->error = 1;
+        pool->eof = 1;
+        pthread_cond_broadcast(&pool->cond_work);
+        pthread_mutex_unlock(&pool->lock);
+        for (size_t t = 0; t < pool->launched; ++t) {
+            pthread_join(pool->thread_ids[t], NULL);
+        }
+        for (size_t t = 0; t < n_workers; ++t) free_count_dirty_slots(&pool->workers[t].dirty_slots);
+        free(pool->thread_ids);
+        free(pool->workers);
+        free_seq_buffer(&pool->bufs[0]);
+        free_seq_buffer(&pool->bufs[1]);
+        pthread_cond_destroy(&pool->cond_slot_free);
+        pthread_cond_destroy(&pool->cond_work);
+        pthread_mutex_destroy(&pool->lock);
+        return -1;
+    }
+
+    return 0;
+}
+
+static int count_chunk_pool_acquire_slot(count_chunk_pool *pool, size_t slot) {
+    pthread_mutex_lock(&pool->lock);
+    while (pool->slot_state[slot] != 0 && !pool->error) {
+        pthread_cond_wait(&pool->cond_slot_free, &pool->lock);
+    }
+    int err = pool->error;
+    pthread_mutex_unlock(&pool->lock);
+    if (err != 0) return -1;
+    reset_seq_buffer(&pool->bufs[slot]);
+    if (reserve_seq_buffer(&pool->bufs[slot], COUNT_CHUNK_READS) != 0) return -2;
+    return 0;
+}
+
+static int count_chunk_pool_submit_slot(count_chunk_pool *pool, size_t slot) {
+    pthread_mutex_lock(&pool->lock);
+    if (pool->error) {
+        pthread_mutex_unlock(&pool->lock);
+        return -1;
+    }
+    pool->slot_state[slot] = 1;
+    if (!pool->work_active && pool->active_slot == slot) {
+        pool->work_active = 1;
+        pool->active_done = 0;
+        ++pool->generation;
+        pthread_cond_broadcast(&pool->cond_work);
+    }
+    pthread_mutex_unlock(&pool->lock);
+    return 0;
+}
+
+static int count_chunk_pool_finish(count_chunk_pool *pool, count_sample_job *job, int producer_error) {
+    pthread_mutex_lock(&pool->lock);
+    if (producer_error) pool->error = 1;
+    pool->eof = 1;
+    pthread_cond_broadcast(&pool->cond_work);
+    pthread_mutex_unlock(&pool->lock);
+
+    int rc = producer_error ? 1 : 0;
+    for (size_t t = 0; t < pool->launched; ++t) {
+        pthread_join(pool->thread_ids[t], NULL);
+        if (pool->workers[t].rc != 0) rc = 1;
+    }
+    if (rc == 0) {
+        size_t target_slots = job->targets->count * 5;
+        size_t dst_offset = job->sample_index * target_slots;
+        for (size_t t = 0; t < pool->launched; ++t) {
+            merge_count_stats(job->stats, &pool->workers[t].local_stats);
+            for (size_t i = 0; i < pool->workers[t].dirty_slots.count; ++i) {
+                size_t slot = pool->workers[t].dirty_slots.items[i].slot;
+                job->counts[dst_offset + slot] += pool->workers[t].dirty_slots.items[i].count;
+            }
+        }
+    }
+    for (size_t t = 0; t < pool->n_workers; ++t) free_count_dirty_slots(&pool->workers[t].dirty_slots);
+    free(pool->thread_ids);
+    free(pool->workers);
+    free_seq_buffer(&pool->bufs[0]);
+    free_seq_buffer(&pool->bufs[1]);
+    pthread_cond_destroy(&pool->cond_slot_free);
+    pthread_cond_destroy(&pool->cond_work);
+    pthread_mutex_destroy(&pool->lock);
+    return rc;
+}
+
 static int count_sample_worker_direct_hamming(count_sample_job *job) {
     fastq_reader reader = {0};
     if (fastq_reader_open(&reader, job->reads_path) != 0) {
@@ -4427,39 +4712,50 @@ static int count_sample_worker_direct_hamming(count_sample_job *job) {
             }
         }
     } else {
-        const size_t batch_reads = 1048576;
-        seq_buffer batch = {0};
-        if (reserve_seq_buffer(&batch, batch_reads) != 0) {
-            free_seq_buffer(&batch);
+        count_chunk_pool pool;
+        if (count_chunk_pool_init(&pool, job, job->read_threads, 1) != 0) {
             fastq_reader_close(&reader);
             return 1;
         }
-        while ((got = fastq_read_sequence_view(&reader, seq, sizeof(seq), &seq_view, &seq_len)) == 1) {
-            if (push_seq_buffer(&batch, seq_view, seq_len) != 0) {
-                free_seq_buffer(&batch);
-                fastq_reader_close(&reader);
-                return 1;
+        size_t write_slot = 0;
+        int producer_error = 0;
+        int worker_failed = 0;
+        int acq_rc = count_chunk_pool_acquire_slot(&pool, write_slot);
+        if (acq_rc != 0) {
+            if (acq_rc == -1) worker_failed = 1;
+            else producer_error = 1;
+        }
+        while (!producer_error && !worker_failed &&
+               (got = fastq_read_sequence_view(&reader, seq, sizeof(seq), &seq_view, &seq_len)) == 1) {
+            if (push_seq_buffer(&pool.bufs[write_slot], seq_view, seq_len) != 0) {
+                producer_error = 1;
+                break;
             }
-            if (batch.count == batch_reads) {
-                if (process_direct_hamming_buffer(job, &batch) != 0) {
-                    free_seq_buffer(&batch);
-                    fastq_reader_close(&reader);
-                    return 1;
+            if (pool.bufs[write_slot].count == COUNT_CHUNK_READS) {
+                if (count_chunk_pool_submit_slot(&pool, write_slot) != 0) {
+                    worker_failed = 1;
+                    break;
                 }
-                reset_seq_buffer(&batch);
-                if (reserve_seq_buffer(&batch, batch_reads) != 0) {
-                    free_seq_buffer(&batch);
-                    fastq_reader_close(&reader);
-                    return 1;
+                write_slot = 1 - write_slot;
+                acq_rc = count_chunk_pool_acquire_slot(&pool, write_slot);
+                if (acq_rc != 0) {
+                    if (acq_rc == -1) worker_failed = 1;
+                    else producer_error = 1;
+                    break;
                 }
             }
         }
-        if (got >= 0 && batch.count != 0 && process_direct_hamming_buffer(job, &batch) != 0) {
-            free_seq_buffer(&batch);
-            fastq_reader_close(&reader);
+        if (!producer_error && !worker_failed && got >= 0 && pool.bufs[write_slot].count != 0) {
+            if (count_chunk_pool_submit_slot(&pool, write_slot) != 0) worker_failed = 1;
+        }
+        int pool_rc = count_chunk_pool_finish(&pool, job, producer_error || worker_failed || got < 0);
+        fastq_reader_close(&reader);
+        if (got < 0) {
+            fprintf(stderr, "malformed FASTQ input\n");
             return 1;
         }
-        free_seq_buffer(&batch);
+        if (producer_error || worker_failed || pool_rc != 0) return 1;
+        return 0;
     }
     fastq_reader_close(&reader);
     if (got < 0) {
@@ -4657,100 +4953,6 @@ static int count_sample_sequence(count_sample_job *job, const char *seq, size_t 
     return 0;
 }
 
-typedef struct count_batch_job {
-    count_sample_job job;
-    char **items;
-    size_t *lens;
-    size_t start;
-    size_t end;
-    count_dirty_slots dirty_slots;
-    count_stats local_stats;
-    int rc;
-} count_batch_job;
-
-static void *count_batch_worker(void *arg) {
-    count_batch_job *batch = (count_batch_job *)arg;
-    batch->job.sample_index = 0;
-    batch->job.stats = &batch->local_stats;
-    batch->job.dirty_slots = &batch->dirty_slots;
-    batch->job.assignments = NULL;
-    batch->job.ambiguous_out = NULL;
-    batch->job.unmatched_out = NULL;
-    batch->rc = 0;
-    for (size_t i = batch->start; i < batch->end; ++i) {
-        if (count_sample_sequence(&batch->job, batch->items[i], batch->lens[i], NULL, NULL) != 0) {
-            batch->rc = 1;
-            break;
-        }
-    }
-    return NULL;
-}
-
-static int process_count_buffer(count_sample_job *job, const seq_buffer *buffer) {
-    if (buffer->count == 0) return 0;
-    if (job->k == 0 && job->metric == COUNT_METRIC_HAMMING && job->indel_window == 0 && job->index != NULL &&
-        job->hlookup != NULL && job->hlookup->ready && job->hlookup->target_len == job->target_len &&
-        job->assignments == NULL && job->ambiguous_out == NULL && job->unmatched_out == NULL &&
-        job->max_correction_qual < 0 && job->assignment_policy == AMBIGUITY_POLICY_BEST &&
-        job->read_threads <= 1) {
-        return process_exact_hamming_window_buffer(job, buffer);
-    }
-    size_t read_threads = job->read_threads;
-    if (read_threads <= 1 || buffer->count < 1024) {
-        for (size_t i = 0; i < buffer->count; ++i) {
-            if (count_sample_sequence(job, buffer->items[i], buffer->lens[i], NULL, NULL) != 0) return 1;
-        }
-        return 0;
-    }
-    if (read_threads > buffer->count) read_threads = buffer->count;
-
-    size_t target_slots = job->targets->count * 5;
-    pthread_t *thread_ids = (pthread_t *)calloc(read_threads, sizeof(pthread_t));
-    count_batch_job *jobs = (count_batch_job *)calloc(read_threads, sizeof(count_batch_job));
-    if (thread_ids == NULL || jobs == NULL) {
-        free(thread_ids);
-        free(jobs);
-        return 1;
-    }
-
-    size_t launched = 0;
-    int rc = 0;
-    for (size_t t = 0; t < read_threads; ++t) {
-        size_t start = (buffer->count * t) / read_threads;
-        size_t end = (buffer->count * (t + 1)) / read_threads;
-        jobs[t].job = *job;
-        jobs[t].items = buffer->items;
-        jobs[t].lens = buffer->lens;
-        jobs[t].start = start;
-        jobs[t].end = end;
-        if (pthread_create(&thread_ids[t], NULL, count_batch_worker, &jobs[t]) != 0) {
-            rc = 1;
-            break;
-        }
-        ++launched;
-    }
-
-    for (size_t t = 0; t < launched; ++t) {
-        pthread_join(thread_ids[t], NULL);
-        if (jobs[t].rc != 0) rc = 1;
-    }
-    if (rc == 0) {
-        size_t dst_offset = job->sample_index * target_slots;
-        for (size_t t = 0; t < launched; ++t) {
-            merge_count_stats(job->stats, &jobs[t].local_stats);
-            for (size_t i = 0; i < jobs[t].dirty_slots.count; ++i) {
-                size_t slot = jobs[t].dirty_slots.items[i].slot;
-                job->counts[dst_offset + slot] += jobs[t].dirty_slots.items[i].count;
-            }
-        }
-    }
-
-    for (size_t t = 0; t < read_threads; ++t) free_count_dirty_slots(&jobs[t].dirty_slots);
-    free(thread_ids);
-    free(jobs);
-    return rc;
-}
-
 static void *count_sample_worker(void *arg);
 
 typedef struct count_samples_args {
@@ -4784,10 +4986,72 @@ typedef struct count_samples_args {
     offset_mode offsets_mode;
     double offset_min_fraction;
     size_t effective_read_threads;
+    size_t read_threads_remainder;
     int max_correction_qual;
     size_t sample_threads;
     count_progress *progress_by_sample;
 } count_samples_args;
+
+typedef struct sample_order_entry {
+    size_t sample_index;
+    uint64_t file_size;
+} sample_order_entry;
+
+static int compare_sample_order_desc(const void *a, const void *b) {
+    const sample_order_entry *sa = (const sample_order_entry *)a;
+    const sample_order_entry *sb = (const sample_order_entry *)b;
+    if (sa->file_size != sb->file_size) return sa->file_size > sb->file_size ? -1 : 1;
+    if (sa->sample_index != sb->sample_index) return sa->sample_index < sb->sample_index ? -1 : 1;
+    return 0;
+}
+
+typedef struct sample_queue_state {
+    const count_samples_args *args;
+    const sample_order_entry *order;
+    size_t n_samples;
+    size_t next_pos;
+    int rc;
+    pthread_mutex_t lock;
+} sample_queue_state;
+
+typedef struct sample_pool_worker_arg {
+    sample_queue_state *queue;
+    size_t read_threads;
+} sample_pool_worker_arg;
+
+static void *sample_queue_worker(void *arg) {
+    sample_pool_worker_arg *warg = (sample_pool_worker_arg *)arg;
+    sample_queue_state *q = warg->queue;
+    const count_samples_args *args = q->args;
+
+    for (;;) {
+        pthread_mutex_lock(&q->lock);
+        if (q->rc != 0 || q->next_pos >= q->n_samples) {
+            pthread_mutex_unlock(&q->lock);
+            break;
+        }
+        size_t sample = q->order[q->next_pos++].sample_index;
+        pthread_mutex_unlock(&q->lock);
+
+        count_sample_job job = {
+            args->index, args->hlookup, args->levlookup, args->targets, args->target_ptrs, args->target_lens,
+            args->reads->items[sample], args->labels->items[sample], sample, &args->selected_offsets[sample],
+            args->target_len, args->k, args->metric, args->indel_window, args->counts, &args->stats_by_sample[sample],
+            NULL, NULL, NULL, args->ambiguous_policy, args->assignment_policy, args->direct_hamming_counts,
+            args->metal_hamming_counts, args->metal_target_codes, args->fused_offset_detection, args->target_start,
+            args->auto_offset, args->auto_offset_sample, args->offsets_mode, args->offset_min_fraction,
+            warg->read_threads, args->max_correction_qual, 1, NULL,
+            args->progress_by_sample != NULL ? &args->progress_by_sample[sample] : NULL};
+        count_sample_worker(&job);
+        if (job.rc != 0) {
+            pthread_mutex_lock(&q->lock);
+            if (q->rc == 0) q->rc = job.rc;
+            pthread_mutex_unlock(&q->lock);
+            break;
+        }
+    }
+    return NULL;
+}
 
 static int run_count_samples_phase(const count_samples_args *args) {
     if (args == NULL || args->reads == NULL || args->labels == NULL || args->counts == NULL ||
@@ -4813,45 +5077,63 @@ static int run_count_samples_phase(const count_samples_args *args) {
         return 0;
     }
 
+    if (sample_threads > args->reads->count) sample_threads = args->reads->count;
+    sample_order_entry *order = (sample_order_entry *)calloc(args->reads->count, sizeof(sample_order_entry));
     pthread_t *thread_ids = (pthread_t *)calloc(sample_threads, sizeof(pthread_t));
-    count_sample_job *jobs = (count_sample_job *)calloc(args->reads->count, sizeof(count_sample_job));
-    if (thread_ids == NULL || jobs == NULL) {
+    sample_pool_worker_arg *worker_args =
+            (sample_pool_worker_arg *)calloc(sample_threads, sizeof(sample_pool_worker_arg));
+    if (order == NULL || thread_ids == NULL || worker_args == NULL) {
+        free(order);
         free(thread_ids);
-        free(jobs);
+        free(worker_args);
         fprintf(stderr, "out of memory\n");
         return -1;
     }
-    int rc = 0;
-    size_t next_sample = 0;
-    while (next_sample < args->reads->count && rc == 0) {
-        size_t batch = args->reads->count - next_sample;
-        if (batch > sample_threads) batch = sample_threads;
-        for (size_t i = 0; i < batch; ++i) {
-            size_t sample = next_sample + i;
-            jobs[sample] = (count_sample_job){
-                args->index, args->hlookup, args->levlookup, args->targets, args->target_ptrs, args->target_lens,
-                args->reads->items[sample], args->labels->items[sample], sample, &args->selected_offsets[sample],
-                args->target_len, args->k, args->metric, args->indel_window, args->counts, &args->stats_by_sample[sample],
-                NULL, NULL, NULL, args->ambiguous_policy, args->assignment_policy, args->direct_hamming_counts,
-                args->metal_hamming_counts, args->metal_target_codes, args->fused_offset_detection, args->target_start,
-                args->auto_offset, args->auto_offset_sample, args->offsets_mode, args->offset_min_fraction, 1,
-                args->max_correction_qual, 1, NULL,
-                args->progress_by_sample != NULL ? &args->progress_by_sample[sample] : NULL};
-            if (pthread_create(&thread_ids[i], NULL, count_sample_worker, &jobs[sample]) != 0) {
-                fprintf(stderr, "failed to create worker thread\n");
-                batch = i;
-                rc = -1;
-                break;
-            }
+    for (size_t sample = 0; sample < args->reads->count; ++sample) {
+        struct stat st;
+        uint64_t fsize = 0;
+        if (stat(args->reads->items[sample], &st) == 0 && st.st_size > 0) {
+            fsize = (uint64_t)st.st_size;
         }
-        for (size_t i = 0; i < batch; ++i) {
-            pthread_join(thread_ids[i], NULL);
-            if (rc == 0 && jobs[next_sample + i].rc != 0) rc = jobs[next_sample + i].rc;
-        }
-        next_sample += batch;
+        order[sample].sample_index = sample;
+        order[sample].file_size = fsize;
     }
+    qsort(order, args->reads->count, sizeof(sample_order_entry), compare_sample_order_desc);
+
+    sample_queue_state queue;
+    memset(&queue, 0, sizeof(queue));
+    queue.args = args;
+    queue.order = order;
+    queue.n_samples = args->reads->count;
+    if (pthread_mutex_init(&queue.lock, NULL) != 0) {
+        free(order);
+        free(thread_ids);
+        free(worker_args);
+        return -1;
+    }
+
+    size_t base_read_threads = args->effective_read_threads > 0 ? args->effective_read_threads : 1;
+    size_t launched = 0;
+    for (size_t i = 0; i < sample_threads; ++i) {
+        worker_args[i].queue = &queue;
+        worker_args[i].read_threads = base_read_threads + (i < args->read_threads_remainder ? 1 : 0);
+        if (pthread_create(&thread_ids[i], NULL, sample_queue_worker, &worker_args[i]) != 0) {
+            fprintf(stderr, "failed to create worker thread\n");
+            pthread_mutex_lock(&queue.lock);
+            if (queue.rc == 0) queue.rc = -1;
+            pthread_mutex_unlock(&queue.lock);
+            break;
+        }
+        ++launched;
+    }
+    for (size_t i = 0; i < launched; ++i) {
+        pthread_join(thread_ids[i], NULL);
+    }
+    int rc = queue.rc;
+    pthread_mutex_destroy(&queue.lock);
+    free(order);
     free(thread_ids);
-    free(jobs);
+    free(worker_args);
     return rc;
 }
 
@@ -4925,46 +5207,57 @@ static void *count_sample_worker(void *arg) {
     int need_full_record = need_read_id || need_quality;
     size_t seq_len = 0;
     if (job->read_threads > 1 && !need_full_record) {
-        const size_t batch_reads = 1048576;
-        seq_buffer batch = {0};
-        if (reserve_seq_buffer(&batch, batch_reads) != 0) {
-            free_seq_buffer(&batch);
+        count_chunk_pool pool;
+        if (count_chunk_pool_init(&pool, job, job->read_threads, 0) != 0) {
             fastq_reader_close(&reader);
             job->rc = 1;
             return NULL;
         }
-        while ((got = fastq_read_sequence_record_len(&reader, seq, sizeof(seq), &seq_len)) == 1) {
-            if (push_seq_buffer(&batch, seq, seq_len) != 0) {
-                free_seq_buffer(&batch);
-                fastq_reader_close(&reader);
-                job->rc = 1;
-                return NULL;
+        size_t write_slot = 0;
+        int producer_error = 0;
+        int worker_failed = 0;
+        int acq_rc = count_chunk_pool_acquire_slot(&pool, write_slot);
+        if (acq_rc != 0) {
+            if (acq_rc == -1) worker_failed = 1;
+            else producer_error = 1;
+        }
+        while (!producer_error && !worker_failed &&
+               (got = fastq_read_sequence_record_len(&reader, seq, sizeof(seq), &seq_len)) == 1) {
+            if (push_seq_buffer(&pool.bufs[write_slot], seq, seq_len) != 0) {
+                producer_error = 1;
+                break;
             }
-            if (batch.count == batch_reads) {
-                if (process_count_buffer(job, &batch) != 0) {
-                    free_seq_buffer(&batch);
-                    fastq_reader_close(&reader);
-                    fprintf(stderr, "FASTQ assignment failed\n");
-                    job->rc = 1;
-                    return NULL;
+            if (pool.bufs[write_slot].count == COUNT_CHUNK_READS) {
+                if (count_chunk_pool_submit_slot(&pool, write_slot) != 0) {
+                    worker_failed = 1;
+                    break;
                 }
-                reset_seq_buffer(&batch);
-                if (reserve_seq_buffer(&batch, batch_reads) != 0) {
-                    free_seq_buffer(&batch);
-                    fastq_reader_close(&reader);
-                    job->rc = 1;
-                    return NULL;
+                write_slot = 1 - write_slot;
+                acq_rc = count_chunk_pool_acquire_slot(&pool, write_slot);
+                if (acq_rc != 0) {
+                    if (acq_rc == -1) worker_failed = 1;
+                    else producer_error = 1;
+                    break;
                 }
             }
         }
-        if (got >= 0 && batch.count != 0 && process_count_buffer(job, &batch) != 0) {
-            free_seq_buffer(&batch);
-            fastq_reader_close(&reader);
-            fprintf(stderr, "FASTQ assignment failed\n");
+        if (!producer_error && !worker_failed && got >= 0 && pool.bufs[write_slot].count != 0) {
+            if (count_chunk_pool_submit_slot(&pool, write_slot) != 0) worker_failed = 1;
+        }
+        int pool_rc = count_chunk_pool_finish(&pool, job, producer_error || worker_failed || got < 0);
+        fastq_reader_close(&reader);
+        if (got < 0) {
+            fprintf(stderr, "malformed FASTQ input\n");
             job->rc = 1;
             return NULL;
         }
-        free_seq_buffer(&batch);
+        if (producer_error || worker_failed || pool_rc != 0) {
+            if (!producer_error) fprintf(stderr, "FASTQ assignment failed\n");
+            job->rc = 1;
+            return NULL;
+        }
+        job->rc = 0;
+        return NULL;
     } else {
         while ((got = need_full_record
                 ? fastq_read_record_len(&reader, header, seq, plus, qual, sizeof(header), &seq_len)
@@ -5756,21 +6049,30 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
 
     phase_start_seconds = seconds_now();
     size_t sample_threads = threads;
+    size_t read_threads_remainder = 0;
     if ((direct_hamming_counts || metal_hamming_counts) && reads.count == 1 && threads > 1) {
         effective_read_threads = threads;
         sample_threads = 1;
     } else if (count_only && reads.count == 1 && threads > 1) {
         effective_read_threads = threads;
         sample_threads = 1;
-    } else if (sample_threads > reads.count) {
-        sample_threads = reads.count;
+    } else {
+        if (sample_threads > reads.count) sample_threads = reads.count;
+        if (sample_threads == 0) sample_threads = 1;
+        if (sample_threads > 1 && (direct_hamming_counts || metal_hamming_counts || count_only) &&
+            threads > sample_threads) {
+            effective_read_threads = threads / sample_threads;
+            read_threads_remainder = threads % sample_threads;
+        } else if (sample_threads > 1) {
+            effective_read_threads = 1;
+        }
     }
     count_samples_args sample_args = {
         index, &hlookup, &levlookup, &targets, target_ptrs, target_lens, &reads, &labels, selected_offsets, target_len, k, metric,
         indel_window, counts, stats_by_sample, assignments, ambiguous_out, unmatched_out, ambiguous_policy,
         assignment_policy, direct_hamming_counts, metal_hamming_counts, metal_target_codes, fused_offset_detection,
         target_start, auto_offset, auto_offset_sample, offsets_mode, offset_min_fraction, effective_read_threads,
-        max_correction_qual, sample_threads, progress_by_sample};
+        read_threads_remainder, max_correction_qual, sample_threads, progress_by_sample};
     if (run_count_samples_phase(&sample_args) != 0) goto done;
 
     if (metal_validate && metal_hamming_counts) {

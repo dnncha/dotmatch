@@ -2753,3 +2753,141 @@ if "$DOTMATCH_BIN" count --targets "$TMPDIR/half_header_targets.tsv" --reads "$T
   exit 1
 fi
 grep 'header names an ID or sequence column but not both' "$TMPDIR/half_header.err" >/dev/null
+
+# Double-buffered I/O + dynamic sample queue determinism across threads 1, 2, 4
+python3 - "$TMPDIR" <<'PY'
+import gzip, pathlib, random, sys
+
+tmp = pathlib.Path(sys.argv[1])
+bases = "ACGT"
+rng = random.Random(12345)
+guides = []
+seen = set()
+while len(guides) < 64:
+    g = "".join(rng.choice(bases) for _ in range(12))
+    if g not in seen:
+        seen.add(g)
+        guides.append(g)
+
+with open(tmp / "mt_targets.tsv", "w", encoding="utf-8") as f:
+    for i, g in enumerate(guides):
+        f.write(f"g{i}\t{g}\n")
+
+def write_gz(path, n_reads, seed, corrupt_after=None):
+    r = random.Random(seed)
+    qual = "I" * 20
+    pool = []
+    for i in range(1000):
+        g = list(guides[r.randrange(len(guides))])
+        if i % 5 == 0:
+            pos = r.randrange(len(g))
+            g[pos] = bases[(bases.index(g[pos]) + 1) % 4]
+        elif i % 17 == 0:
+            g = list("NNNNNNNNNNNN")
+        seq = "ACGT" + "".join(g) + "TGCA"
+        pool.append(f"@r{i}\n{seq}\n+\n{qual}\n".encode("ascii"))
+    chunk = b"".join(pool)
+    with gzip.open(path, "wb", compresslevel=1) as gz:
+        written = 0
+        while written < n_reads:
+            take = min(len(pool), n_reads - written)
+            if take == len(pool):
+                gz.write(chunk)
+            else:
+                gz.write(b"".join(pool[:take]))
+            written += take
+            if corrupt_after is not None and written >= corrupt_after:
+                gz.write(b"@bad_record\nACGTACGTACGTACGTACGT\n+\nSHORT\n")
+                break
+
+# >131,072 reads exercises multiple 65,536-read double-buffered chunks
+write_gz(tmp / "mt_large.fastq.gz", 140000, 1)
+write_gz(tmp / "mt_small_a.fastq.gz", 3000, 2)
+write_gz(tmp / "mt_small_b.fastq.gz", 1500, 3)
+write_gz(tmp / "mt_small_c.fastq.gz", 6000, 4)
+write_gz(tmp / "mt_corrupt.fastq.gz", 80000, 5, corrupt_after=70000)
+PY
+
+for metric in hamming levenshtein; do
+  # Single-sample gzipped determinism across threads 1, 2, 4
+  for t in 1 2 4; do
+    "$DOTMATCH_BIN" count \
+      --targets "$TMPDIR/mt_targets.tsv" \
+      --reads "$TMPDIR/mt_large.fastq.gz" \
+      --sample-label large \
+      --target-start 4 \
+      --target-length 12 \
+      --k 1 \
+      --metric "$metric" \
+      --threads "$t" \
+      --out "$TMPDIR/mt_single_${metric}_t${t}.tsv" \
+      --summary "$TMPDIR/mt_single_${metric}_t${t}.json"
+  done
+  diff -u "$TMPDIR/mt_single_${metric}_t1.tsv" "$TMPDIR/mt_single_${metric}_t2.tsv"
+  diff -u "$TMPDIR/mt_single_${metric}_t1.tsv" "$TMPDIR/mt_single_${metric}_t4.tsv"
+
+  # Skewed 4-sample gzipped (unsorted sizes) across threads 1, 2, 4
+  for t in 1 2 4; do
+    "$DOTMATCH_BIN" count \
+      --targets "$TMPDIR/mt_targets.tsv" \
+      --reads "$TMPDIR/mt_small_a.fastq.gz" --sample-label small_a \
+      --reads "$TMPDIR/mt_large.fastq.gz" --sample-label large \
+      --reads "$TMPDIR/mt_small_b.fastq.gz" --sample-label small_b \
+      --reads "$TMPDIR/mt_small_c.fastq.gz" --sample-label small_c \
+      --target-start 4 \
+      --target-length 12 \
+      --k 1 \
+      --metric "$metric" \
+      --threads "$t" \
+      --out "$TMPDIR/mt_skew4_${metric}_t${t}.tsv" \
+      --summary "$TMPDIR/mt_skew4_${metric}_t${t}.json"
+  done
+  diff -u "$TMPDIR/mt_skew4_${metric}_t1.tsv" "$TMPDIR/mt_skew4_${metric}_t2.tsv"
+  diff -u "$TMPDIR/mt_skew4_${metric}_t1.tsv" "$TMPDIR/mt_skew4_${metric}_t4.tsv"
+
+  # Skewed 2-sample gzipped (reads.count < threads) across threads 1, 2, 4
+  for t in 1 2 4; do
+    "$DOTMATCH_BIN" count \
+      --targets "$TMPDIR/mt_targets.tsv" \
+      --reads "$TMPDIR/mt_small_a.fastq.gz" --sample-label small_a \
+      --reads "$TMPDIR/mt_large.fastq.gz" --sample-label large \
+      --target-start 4 \
+      --target-length 12 \
+      --k 1 \
+      --metric "$metric" \
+      --threads "$t" \
+      --out "$TMPDIR/mt_skew2_${metric}_t${t}.tsv" \
+      --summary "$TMPDIR/mt_skew2_${metric}_t${t}.json"
+  done
+  diff -u "$TMPDIR/mt_skew2_${metric}_t1.tsv" "$TMPDIR/mt_skew2_${metric}_t2.tsv"
+  diff -u "$TMPDIR/mt_skew2_${metric}_t1.tsv" "$TMPDIR/mt_skew2_${metric}_t4.tsv"
+
+  # Malformed gzipped FASTQ mid-stream under --threads 4 must exit cleanly without deadlock
+  if "$DOTMATCH_BIN" count \
+    --targets "$TMPDIR/mt_targets.tsv" \
+    --reads "$TMPDIR/mt_corrupt.fastq.gz" --sample-label corrupt \
+    --target-start 4 \
+    --target-length 12 \
+    --k 1 \
+    --metric "$metric" \
+    --threads 4 \
+    --out "$TMPDIR/mt_corrupt_${metric}.tsv" 2> "$TMPDIR/mt_corrupt_${metric}.err"; then
+    echo "malformed gzipped FASTQ ($metric, --threads 4) must fail" >&2
+    exit 1
+  fi
+  grep 'malformed FASTQ input' "$TMPDIR/mt_corrupt_${metric}.err" >/dev/null
+done
+
+python3 - "$TMPDIR" <<'PY'
+import json, pathlib, sys
+
+tmp = pathlib.Path(sys.argv[1])
+for prefix in ("mt_single", "mt_skew4", "mt_skew2"):
+    for metric in ("hamming", "levenshtein"):
+        base = json.loads((tmp / f"{prefix}_{metric}_t1.json").read_text(encoding="utf-8"))["samples"]
+        for t in (2, 4):
+            cur = json.loads((tmp / f"{prefix}_{metric}_t{t}.json").read_text(encoding="utf-8"))["samples"]
+            if cur != base:
+                raise SystemExit(f"QC summary mismatch for {prefix}_{metric} t={t}:\n{cur}\n!=\n{base}")
+PY
+
