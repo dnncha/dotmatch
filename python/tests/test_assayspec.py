@@ -1276,15 +1276,17 @@ def test_assay_start_on_draft_prints_reliability_verdict(tmp_path: Path) -> None
     rc = _run_cli(["assay", "start", str(spec)], env={"DOTMATCH_NATIVE_CLI": str(ROOT / "dotmatch")})
 
     assert rc.returncode == 2
-    assert "preflight blocked (draft_assayspec)" in rc.stderr
+    assert "still in draft review" in rc.stderr
+    assert "dotmatch assay approve" in rc.stderr
+    assert "draft_assayspec" not in rc.stderr
     assert "reliability (preflight): blocked" in rc.stderr
     assert "reliability_report.html" in rc.stderr
     assert "assay_fixes.tsv" in rc.stderr
     assert "next:" in rc.stderr
-    assert "Promote status" in rc.stderr
     assert "refusing to run draft" not in rc.stderr
     reliability = json.loads((tmp_path / "assay_out" / "reliability_summary.json").read_text(encoding="utf-8"))
     assert reliability["overall_status"] == "blocked"
+    assert any(finding["finding_id"] == "draft_assayspec" for finding in reliability["findings"])
     assert any(fix["fix_id"] == "promote_status_ready" for fix in reliability["assay_fixes"])
 
 
@@ -1989,3 +1991,128 @@ def test_methods_selection_sentence_matches_ambiguity_policy() -> None:
     assert "exactly one known target was within the edit radius" not in best
     for sentence in (radius, best):
         assert "ambiguous reads were not silently counted" in sentence
+
+
+def test_assay_approve_show_and_promote_preserves_comments(tmp_path: Path) -> None:
+    targets = _write_inference_targets(tmp_path)
+    reads_dir = tmp_path / "fastqs"
+    reads_dir.mkdir()
+    _write_inference_reads(reads_dir, prefix="NN", good=True).rename(reads_dir / "sample_a.fastq")
+    project = tmp_path / "screen"
+
+    from dotmatch.assayspec import scaffold_assay_project
+
+    scaffold_assay_project(
+        template="crispr",
+        project_dir=project,
+        reads_dir=reads_dir,
+        targets=targets,
+        force_draft=True,
+    )
+    spec = project / "assay.toml"
+    original_text = spec.read_text(encoding="utf-8").replace(
+        'status = "draft"',
+        'status = "draft" # keep this inline comment',
+        1,
+    )
+    spec.write_text(original_text, encoding="utf-8")
+
+    # --show prints summary and leaves status = "draft" unchanged
+    show_rc = _run_cli(["assay", "approve", str(spec), "--show"])
+    assert show_rc.returncode == 0, show_rc.stderr
+    assert "Inferred window: start=2, length=4, orientation=forward" in show_rc.stdout
+    assert "match_rate=100.0%" in show_rc.stdout
+    assert "sample_a" in show_rc.stdout
+    assert "reads/sample_a.fastq" in show_rc.stdout
+    assert spec.read_text(encoding="utf-8") == original_text
+
+    # approve promotes status to ready while preserving comments and formatting
+    approve_rc = _run_cli(["assay", "approve", str(spec)])
+    assert approve_rc.returncode == 0, approve_rc.stderr
+    updated_text = spec.read_text(encoding="utf-8")
+    assert 'status = "ready" # keep this inline comment' in updated_text
+    assert "# Give replicate samples the same condition" in updated_text
+    assert 'targets = "inputs/targets.tsv"' in updated_text
+
+    # idempotent when already ready
+    second_rc = _run_cli(["assay", "approve", str(spec)])
+    assert second_rc.returncode == 0, second_rc.stderr
+    assert "status is already ready" in second_rc.stdout
+    assert spec.read_text(encoding="utf-8") == updated_text
+
+
+def test_assay_approve_refuses_blocking_inference_unless_forced(tmp_path: Path) -> None:
+    targets = _write_inference_targets(tmp_path)
+    reads_dir = tmp_path / "fastqs"
+    reads_dir.mkdir()
+    _write_inference_reads(reads_dir, prefix="NN", good=False).rename(reads_dir / "sample_bad.fastq")
+    project = tmp_path / "uncertain"
+
+    rc = _run_cli(
+        [
+            "assay",
+            "new",
+            "crispr",
+            "--library",
+            str(targets),
+            "--reads-dir",
+            str(reads_dir),
+            "--out",
+            str(project),
+        ]
+    )
+    assert rc.returncode == 0, rc.stderr
+    spec = project / "assay.toml"
+    before = spec.read_text(encoding="utf-8")
+    assert 'status = "draft"' in before
+
+    blocked_rc = _run_cli(["assay", "approve", str(spec)])
+    assert blocked_rc.returncode == 2
+    assert "refusing to approve" in blocked_rc.stderr
+    assert "--force" in blocked_rc.stderr
+    assert spec.read_text(encoding="utf-8") == before
+
+    forced_rc = _run_cli(["assay", "approve", str(spec), "--force"])
+    assert forced_rc.returncode == 0, forced_rc.stderr
+    assert 'status = "ready"' in spec.read_text(encoding="utf-8")
+
+
+def test_assay_approve_start_promotes_and_runs_count(tmp_path: Path) -> None:
+    subprocess.run(["make", "dotmatch"], cwd=ROOT, check=True)
+    targets = _write_inference_targets(tmp_path)
+    reads_dir = tmp_path / "fastqs"
+    reads_dir.mkdir()
+    _write_inference_reads(reads_dir, prefix="NN", good=True).rename(reads_dir / "sample_a.fastq")
+    project = tmp_path / "screen"
+
+    from dotmatch.assayspec import scaffold_assay_project
+
+    scaffold_assay_project(
+        template="crispr",
+        project_dir=project,
+        reads_dir=reads_dir,
+        targets=targets,
+        force_draft=True,
+    )
+    spec = project / "assay.toml"
+    assert 'status = "draft"' in spec.read_text(encoding="utf-8")
+
+    rc = _run_cli(
+        ["assay", "approve", str(spec), "--start"],
+        env={"DOTMATCH_NATIVE_CLI": str(ROOT / "dotmatch")},
+    )
+    assert "preflight passed" in rc.stderr
+    assert "running" in rc.stderr
+    assert 'status = "ready"' in spec.read_text(encoding="utf-8")
+    assert (project / "assay_out" / "counts.mageck.tsv").exists()
+    assert (project / "assay_out" / "reliability_summary.json").exists()
+
+
+def test_assay_approve_rejects_show_with_start(tmp_path: Path) -> None:
+    spec = _write_count_spec(tmp_path)
+    spec.write_text('status = "draft"\n' + spec.read_text(encoding="utf-8"), encoding="utf-8")
+
+    rc = _run_cli(["assay", "approve", str(spec), "--show", "--start"])
+    assert rc.returncode == 2
+    assert "--show cannot be combined with --start" in rc.stderr
+    assert 'status = "draft"' in spec.read_text(encoding="utf-8")
