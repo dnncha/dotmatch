@@ -4573,7 +4573,7 @@ static int count_sample_sequence(count_sample_job *job, const char *seq, size_t 
     observed[0] = '\0';
     ++job->stats->total;
     count_progress_tick(job->progress);
-    int best_exact_shortcut = job->k == 1 &&
+    int best_exact_shortcut = (job->k == 1 || job->k == 2) &&
             job->assignment_policy == AMBIGUITY_POLICY_BEST && job->assignments == NULL &&
             job->ambiguous_out == NULL && job->unmatched_out == NULL;
     int handled = 0;
