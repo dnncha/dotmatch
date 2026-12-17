@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditLibrary, parseLibrary, LIMITS } from '../../lib/library-safety.ts';
+import { readFileSync } from 'node:fs';
+import { auditLibrary, formatTargetsTsv, parseLibrary, parseLibraryWithMeta, LIMITS } from '../../lib/library-safety.ts';
 const panel = (...sequences) => sequences.map((sequence, i) => ({ id: `t${i}`, sequence }));
 function run(targets) { const iterator = auditLibrary(targets); for (;;) { const next = iterator.next(); if (next.done) return next.value; } }
 function distance(a,b) { let n=0; for(let i=0;i<a.length;i++) if(a[i]!==b[i])n++; return n; }
@@ -24,7 +25,73 @@ test('distance three: disjoint radius-one neighbourhoods',()=>{assert.equal(veri
 test('duplicate sequences remain separate candidates',()=>{const r=verify(panel('AAAAAAAA','AAAAAAAA'));assert.equal(r.ambiguous_observations,25);assert(r.targets.every(t=>t.exact_ambiguous_k0&&t.ambiguous_single_substitutions===24));});
 test('three-way overlaps are counted once, not once per pair',()=>verify(panel('AAAAAAAA','CAAAAAAA','GAAAAAAA')));
 test('parser supports BOM, CRLF, headers, lowercase, TSV, CSV and blank lines',()=>{assert.deepEqual(parseLibrary('\uFEFFtarget_id\tsequence\r\na\tacgtacgt\r\n\r\nb\ttgcatgca'),[{id:'a',sequence:'ACGTACGT'},{id:'b',sequence:'TGCATGCA'}]);assert.equal(parseLibrary('id,sequence\na,AAAAAAAA')[0].id,'a');assert.equal(parseLibrary('sequence\nacgtacgt')[0].sequence,'ACGTACGT');});
-test('malformed input fails closed including an empty ID before a tab',()=>{for(const text of ['', 'id\tsequence', '\tACGTACGT', 'a\tACGTNCGT','a\tACGT','a\tAAAAAAAA\nb\tAAAAAAAAA','a\tAAAAAAAA\na\tCCCCCCCC','a,b,c','"a",AAAAAAAA','a\t'+'A'.repeat(33)])assert.throws(()=>parseLibrary(text),undefined,JSON.stringify(text));});
+test('malformed input fails closed including an empty ID before a tab',()=>{for(const text of ['', 'id\tsequence', '\tACGTACGT', 'a\tACGTNCGT','a\tACGT','a\tAAAAAAAA\nb\tAAAAAAAAA','a\tAAAAAAAA\na\tCCCCCCCC','a,b,c','"a,AAAAAAAA','a"b,AAAAAAAA','"a"x,AAAAAAAA','a\t'+'A'.repeat(33)])assert.throws(()=>parseLibrary(text),undefined,JSON.stringify(text));});
+test('parser accepts bundled 3-column assignment sensitivity example and preserves gene metadata',()=>{
+  const exampleText = readFileSync(new URL('../../examples/assignment_sensitivity/targets.tsv', import.meta.url), 'utf8');
+  const parsed = parseLibraryWithMeta(exampleText, { filename: 'targets.tsv' });
+  assert.equal(parsed.delimiter, '\t');
+  assert.deepEqual(parsed.ignoredColumns, []);
+  assert.equal(parsed.targets.length, 5);
+  assert.deepEqual(parsed.targets.map(t => [t.id, t.gene]), [
+    ['guide_A', 'GENE_A'],
+    ['guide_B', 'GENE_B'],
+    ['guide_C', 'GENE_C'],
+    ['guide_D', 'GENE_D'],
+    ['guide_D_duplicate', 'GENE_D'],
+  ]);
+  const report = run(parsed.targets);
+  assert.equal(report.target_count, 5);
+  assert.equal(report.targets.find(t => t.id === 'guide_A')?.gene, 'GENE_A');
+  assert.equal(report.targets.find(t => t.id === 'guide_D_duplicate')?.exact_ambiguous_k0, true);
+});
+test('parser supports quoted CSV fields, escaped quotes, CRISPR headers, reordered columns and extra annotation columns',()=>{
+  const csv = [
+    '# Synthetic CRISPR library with comments and "quotes" in comment',
+    '',
+    'gene_symbol,strand,guide_seq,sgRNA,note',
+    '"TP53, exon 4",+,acgtacgt,"sg_""1""","kept, ignored"',
+    '"BRCA1",-,TGCATGCA,sg_2,extra',
+  ].join('\r\n');
+  const parsed = parseLibraryWithMeta(csv, { filename: 'guides.csv' });
+  assert.equal(parsed.delimiter, ',');
+  assert.deepEqual(parsed.ignoredColumns, ['strand', 'note']);
+  assert.deepEqual(parsed.targets, [
+    { id: 'sg_"1"', sequence: 'ACGTACGT', gene: 'TP53, exon 4' },
+    { id: 'sg_2', sequence: 'TGCATGCA', gene: 'BRCA1' },
+  ]);
+});
+test('parser supports 3-column headerless tables and # comments between rows',()=>{
+  const tsv = '# header comment\ng1\tACGTACGT\tGENE1\n\n# mid comment\ng2\tTGCATGCA\tGENE2\n';
+  assert.deepEqual(parseLibrary(tsv), [
+    { id: 'g1', sequence: 'ACGTACGT', gene: 'GENE1' },
+    { id: 'g2', sequence: 'TGCATGCA', gene: 'GENE2' },
+  ]);
+});
+test('parser fails closed on ambiguous headers, half headers, mismatched widths, and >3 headerless columns',()=>{
+  for (const text of [
+    'id,sgrna,sequence\na,b,ACGTACGT',
+    'id,sequence,guide_seq\na,ACGTACGT,ACGTACGT',
+    'id,sequence,gene,gene_symbol\na,ACGTACGT,G1,G2',
+    'sequence\tgene\nACGTACGT\tG1',
+    'target_id\tgene\na\tG1',
+    'target_id,sequence,note,note\na,ACGTACGT,x,y',
+    'target_id,sequence,\na,ACGTACGT,x',
+    'target_id\tsequence\na\tACGTACGT\nb\tTGCATGCA\textra',
+    'a\tACGTACGT\tG1\textra',
+  ]) assert.throws(() => parseLibrary(text), undefined, JSON.stringify(text));
+});
+test('formatTargetsTsv exports spreadsheet-safe filtered rows with optional gene column',()=>{
+  const withoutGenes = run(panel('AAAAAAAA'));
+  assert.equal(
+    formatTargetsTsv(withoutGenes.targets),
+    'target_id\tsequence\texact_ambiguous_k0\texact_ambiguous_k1\tambiguous_single_substitutions\tpossible_single_substitutions\nt0\tAAAAAAAA\tfalse\tfalse\t0\t24\n'
+  );
+  const withGenes = run([{ id: '=guide_1', sequence: 'AAAAAAAA', gene: '+TP53' }]);
+  assert.equal(
+    formatTargetsTsv(withGenes.targets),
+    "target_id\tgene\tsequence\texact_ambiguous_k0\texact_ambiguous_k1\tambiguous_single_substitutions\tpossible_single_substitutions\n'=guide_1\t'+TP53\tAAAAAAAA\tfalse\tfalse\t0\t24\n"
+  );
+});
 test('deterministic report is invariant to input row order',()=>{const p=panel('AAAAAAAA','CAAAAAAA','GAAAAAAA');assert.deepEqual(run(p),run([...p].reverse()));});
 test('all 65,536 eight-base observations checked against independent distance oracle',()=>{const universe=Array.from({length:4**8},(_,n)=>n.toString(4).padStart(8,'0').replace(/[0-3]/g,d=>'ACGT'[Number(d)]));verify(panel('AAAAAAAA','CAAAAAAA','CCAAAAAA','CCCAAAAA','ACGTACGT','ACGTACGA','AAAAAAAA'),universe);});
 test('90 seeded clustered panels at 8,20,32 bases agree with independent oracle',()=>{let state=12345;const rand=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state;};for(const length of [8,20,32])for(let n=0;n<30;n++){const first=Array.from({length},()=> 'ACGT'[rand()%4]).join('');const sequences=[first];for(let j=0;j<7;j++){const chars=[...first];for(let k=0;k<j%4;k++)chars[rand()%length]='ACGT'[rand()%4];sequences.push(chars.join(''));}verify(panel(...sequences));}});
