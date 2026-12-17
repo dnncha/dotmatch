@@ -54,17 +54,24 @@ def _write_minimal_repo(root: Path) -> None:
             '{"title": "DotMatch", "upload_type": "software", "version": "0.1.0", '
             '"license": "Apache-2.0", "keywords": ["bioinformatics"]}\n'
         ),
-        ".github/workflows/ci.yml": "name: ci\n",
-        ".github/workflows/codeql.yml": "name: codeql\n",
+        ".github/workflows/ci.yml": "name: ci\npermissions:\n  contents: read\n",
+        ".github/workflows/codeql.yml": (
+            "name: codeql\npermissions:\n  contents: read\n  security-events: write\n"
+        ),
         ".github/workflows/pages.yml": (
-            "name: pages\npermissions:\n  pages: write\n  id-token: write\nsteps:\n"
-            "  - uses: actions/configure-pages@v6\n"
-            "  - uses: actions/upload-pages-artifact@v5\n"
-            "  - uses: actions/deploy-pages@v5\n"
+            "name: pages\npermissions:\n  contents: read\njobs:\n"
+            "  build:\n    steps:\n"
+            "      - uses: actions/configure-pages@v6\n"
+            "      - uses: actions/upload-pages-artifact@v5\n"
+            "  deploy:\n    permissions:\n      pages: write\n      id-token: write\n"
+            "    steps:\n"
+            "      - uses: actions/deploy-pages@v5\n"
         ),
         ".github/workflows/release.yml": (
-            "name: release\nsteps:\n  - name: Generate checksums\n    run: |\n"
-            "      cd dist\n      sha256sum *.whl *.tar.gz > SHA256SUMS.txt\n"
+            "name: release\npermissions:\n  contents: read\njobs:\n  github-release:\n"
+            "    permissions:\n      contents: write\n"
+            "    steps:\n      - name: Generate checksums\n        run: |\n"
+            "          cd dist\n          sha256sum *.whl *.tar.gz > SHA256SUMS.txt\n"
         ),
         ".github/PULL_REQUEST_TEMPLATE.md": (
             "## Evidence\n\n"
@@ -469,3 +476,70 @@ def test_repository_ready_allows_perturb_seq_contract_fixture(tmp_path):
     result = checker.audit(tmp_path)
 
     assert not any("raw biological data fixture" in failure for failure in result.failures)
+
+
+def test_repository_ready_rejects_workflow_missing_permissions(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+        "name: ci\njobs:\n  test:\n    runs-on: ubuntu-latest\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any(
+        ".github/workflows/ci.yml" in failure and "permissions" in failure
+        for failure in result.failures
+    )
+
+
+def test_repository_ready_rejects_top_level_write_permissions_in_release_workflow(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "release.yml").write_text(
+        "name: release\npermissions:\n  contents: write\n  id-token: write\n  packages: write\n"
+        "jobs:\n  github-release:\n    steps:\n      - name: Generate checksums\n        run: |\n"
+        "          cd dist\n          sha256sum *.whl *.tar.gz > SHA256SUMS.txt\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any(
+        ".github/workflows/release.yml" in failure and "top-level write permissions" in failure
+        for failure in result.failures
+    )
+
+
+def test_repository_ready_rejects_top_level_write_permissions_in_pages_workflow(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "pages.yml").write_text(
+        "name: pages\npermissions:\n  contents: read\n  pages: write\n  id-token: write\n"
+        "jobs:\n  build:\n    steps:\n"
+        "      - uses: actions/configure-pages@v6\n"
+        "      - uses: actions/upload-pages-artifact@v5\n"
+        "      - uses: actions/deploy-pages@v5\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any(
+        ".github/workflows/pages.yml" in failure and "top-level write permissions" in failure
+        for failure in result.failures
+    )
+
+
+def test_repository_ready_allows_single_job_workflow_top_level_write_permissions(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "release-notes.yml").write_text(
+        "name: release-notes\npermissions:\n  contents: write\njobs:\n  notes:\n    runs-on: ubuntu-latest\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert result.failures == []
