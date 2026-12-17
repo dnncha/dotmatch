@@ -5,12 +5,13 @@
   --ink: #0f1714;
   --muted: #4a5b54;
   --line: #dce5e0;
-  --line-strong: #c5d3cc;
+  --line-strong: #768981;
   --green: #0c5e4b;
   --green-strong: #084738;
   --amber: #8a5a0a;
   --red: #9f2d27;
   --focus: #147f69;
+  --focus-on-dark: #a9ecd0;
   --shadow-sm: 0 1px 2px rgba(15, 23, 20, 0.04);
   --shadow-md: 0 18px 44px rgba(15, 23, 20, 0.06), 0 1px 3px rgba(15, 23, 20, 0.04);
 }
