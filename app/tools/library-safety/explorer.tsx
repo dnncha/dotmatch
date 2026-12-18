@@ -6,7 +6,18 @@ import styles from "../../research.module.css";
 const example = "target_id\tsequence\nsynthetic_a\tACGTACGT\nsynthetic_b\tACGTTCGA\nsynthetic_c\tTGCATGCA";
 const PAGE_SIZE = 50;
 const LIVE_STATUS_INTERVAL_MS = 2000;
+const TABLE_STATUS_DEBOUNCE_MS = 300;
 type StatusFilter = "all" | "k0" | "k1" | "substitutions" | "collision_free";
+type FocusTarget = "textarea" | "search" | "prevPage" | "nextPage" | "tableRegion";
+
+function formatTableStatus(matchCount: number, totalCount: number, pageIndex: number, totalPages: number): string {
+  if (matchCount === 0) {
+    return `0 matching targets of ${totalCount.toLocaleString()} checked targets.`;
+  }
+  const start = pageIndex * PAGE_SIZE + 1;
+  const end = Math.min((pageIndex + 1) * PAGE_SIZE, matchCount);
+  return `Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${matchCount.toLocaleString()} matching ${matchCount === 1 ? "target" : "targets"} (${totalCount.toLocaleString()} total), page ${pageIndex + 1} of ${totalPages}.`;
+}
 
 export function LibraryExplorer() {
   const [text, setText] = useState("");
@@ -17,18 +28,37 @@ export function LibraryExplorer() {
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [liveStatus, setLiveStatus] = useState("");
+  const [tableStatus, setTableStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [page, setPage] = useState(0);
   const generation = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const submitButtonRef = useRef<HTMLButtonElement | null>(null);
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const clearButtonRef = useRef<HTMLButtonElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const tableRegionRef = useRef<HTMLDivElement | null>(null);
+  const prevPageButtonRef = useRef<HTMLButtonElement | null>(null);
+  const nextPageButtonRef = useRef<HTMLButtonElement | null>(null);
   const shouldRestoreFocusRef = useRef(false);
+  const pendingFocusRef = useRef<FocusTarget | null>(null);
+  const tableStatusModeRef = useRef<"none" | "immediate" | "debounced">("none");
+  const tableStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => () => { generation.current++; }, []);
+  function clearTableStatusTimer() {
+    if (tableStatusTimerRef.current !== null) {
+      clearTimeout(tableStatusTimerRef.current);
+      tableStatusTimerRef.current = null;
+    }
+  }
+
+  useEffect(() => () => {
+    generation.current++;
+    clearTableStatusTimer();
+  }, []);
 
   useEffect(() => {
     if (busy) {
@@ -48,6 +78,9 @@ export function LibraryExplorer() {
   function replaceText(value: string, nextFileName = "") {
     generation.current++;
     shouldRestoreFocusRef.current = false;
+    pendingFocusRef.current = null;
+    clearTableStatusTimer();
+    tableStatusModeRef.current = "none";
     setText(value);
     setFileName(nextFileName);
     setReport(null);
@@ -55,11 +88,17 @@ export function LibraryExplorer() {
     setError("");
     setStatus("");
     setLiveStatus("");
+    setTableStatus("");
     setBusy(false);
     setSearchQuery("");
     setStatusFilter("all");
     setPage(0);
     if (!nextFileName && fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function clearInput() {
+    replaceText("");
+    pendingFocusRef.current = "textarea";
   }
 
   function cancel() {
@@ -74,12 +113,16 @@ export function LibraryExplorer() {
   async function run(inputText = text, inputFileName = fileName) {
     const id = ++generation.current;
     shouldRestoreFocusRef.current = true;
+    pendingFocusRef.current = null;
+    clearTableStatusTimer();
+    tableStatusModeRef.current = "none";
     setReport(null);
     setIgnoredColumns([]);
     setError("");
     const startMessage = "Checking the complete input…";
     setStatus(startMessage);
     setLiveStatus(startMessage);
+    setTableStatus("");
     setBusy(true);
     let lastAnnouncedAt = Date.now();
     let lastPhase: Progress["phase"] | null = null;
@@ -213,6 +256,48 @@ export function LibraryExplorer() {
   const pageStart = currentPage * PAGE_SIZE;
   const pageRows = filteredRows.slice(pageStart, pageStart + PAGE_SIZE);
 
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target) return;
+    pendingFocusRef.current = null;
+    if (target === "textarea") {
+      textareaRef.current?.focus();
+    } else if (target === "search") {
+      searchInputRef.current?.focus();
+    } else if (target === "nextPage") {
+      if (nextPageButtonRef.current && !nextPageButtonRef.current.disabled) {
+        nextPageButtonRef.current.focus();
+      } else {
+        tableRegionRef.current?.focus();
+      }
+    } else if (target === "prevPage") {
+      if (prevPageButtonRef.current && !prevPageButtonRef.current.disabled) {
+        prevPageButtonRef.current.focus();
+      } else {
+        tableRegionRef.current?.focus();
+      }
+    } else if (target === "tableRegion") {
+      tableRegionRef.current?.focus();
+    }
+  }, [text, searchQuery, statusFilter, currentPage, totalPages, report]);
+
+  useEffect(() => {
+    clearTableStatusTimer();
+    const mode = tableStatusModeRef.current;
+    if (!report || mode === "none") return;
+    tableStatusModeRef.current = "none";
+    const nextMessage = formatTableStatus(filteredRows.length, report.target_count, currentPage, totalPages);
+    if (mode === "immediate") {
+      setTableStatus(nextMessage);
+      return;
+    }
+    tableStatusTimerRef.current = setTimeout(() => {
+      tableStatusTimerRef.current = null;
+      setTableStatus(nextMessage);
+    }, TABLE_STATUS_DEBOUNCE_MS);
+    return clearTableStatusTimer;
+  }, [report, filteredRows.length, currentPage, totalPages, searchQuery, statusFilter]);
+
   function downloadFilteredTsv() {
     if (!filteredRows.length) return;
     const tsv = formatTargetsTsv(filteredRows);
@@ -227,9 +312,29 @@ export function LibraryExplorer() {
   }
 
   function resetFilters() {
+    pendingFocusRef.current = "search";
+    tableStatusModeRef.current = "immediate";
     setSearchQuery("");
     setStatusFilter("all");
     setPage(0);
+  }
+
+  function goToPreviousPage() {
+    const nextPage = Math.max(0, currentPage - 1);
+    if (nextPage === 0) {
+      pendingFocusRef.current = totalPages > 1 ? "nextPage" : "tableRegion";
+    }
+    tableStatusModeRef.current = "immediate";
+    setPage(nextPage);
+  }
+
+  function goToNextPage() {
+    const nextPage = Math.min(totalPages - 1, currentPage + 1);
+    if (nextPage >= totalPages - 1) {
+      pendingFocusRef.current = totalPages > 1 ? "prevPage" : "tableRegion";
+    }
+    tableStatusModeRef.current = "immediate";
+    setPage(nextPage);
   }
 
   return <section className={styles.section} aria-labelledby="checker-title">
@@ -240,13 +345,13 @@ export function LibraryExplorer() {
           <strong>Drop a local CSV, TSV, or TXT file here</strong>
           <span>{fileName ? `Loaded locally: ${fileName} (no network upload).` : "Reads file text directly in your browser with zero network uploads."}</span>
         </div>
-        <input ref={fileInputRef} id="library-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" className={styles.fileInput} onChange={onFileChange} aria-label="Upload local CSV, TSV, or TXT library file" />
+        <input ref={fileInputRef} id="library-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" className={styles.fileInput} onChange={onFileChange} tabIndex={-1} aria-hidden="true" disabled={busy} />
         <button type="button" className={styles.secondary} onClick={() => fileInputRef.current?.click()} disabled={busy}>Choose local file</button>
       </div>
       <label htmlFor="library-input">Target sequences</label>
-      <textarea id="library-input" className={styles.input} value={text} onChange={event => replaceText(event.target.value)} placeholder={example} spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-describedby={error ? "library-help library-error" : "library-help"} aria-invalid={Boolean(error)} />
+      <textarea ref={textareaRef} id="library-input" className={styles.input} value={text} onChange={event => replaceText(event.target.value)} placeholder={example} spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-describedby={error ? "library-help library-error" : "library-help"} aria-invalid={Boolean(error)} />
       <p id="library-help" className={styles.help}>Upload or drop a .csv, .tsv, or .txt file, or paste one sequence per line, a 2- or 3-column TSV/CSV (target_id, sequence, optional gene), or a quoted CSV/TSV with CLI headers (such as target_id, sgRNA, sequence, guide_seq, and gene in any column order; # comments and extra annotation columns are ignored). Use 8–32 A/C/G/T bases, equal length, at most 2,000 targets. This tool makes no sequence-upload or storage requests.</p>
-      <div className={styles.actions}><button ref={submitButtonRef} type="submit" className={styles.primary} disabled={busy}>{busy ? "Checking library…" : "Check complete library"}</button><button type="button" className={styles.secondary} onClick={() => replaceText(example)}>Load synthetic example</button>{busy ? <button ref={cancelButtonRef} type="button" className={styles.secondary} onClick={cancel}>Cancel</button> : <button ref={clearButtonRef} type="button" className={styles.secondary} onClick={() => replaceText("")} disabled={!text}>Clear</button>}</div>
+      <div className={styles.actions}><button ref={submitButtonRef} type="submit" className={styles.primary} disabled={busy}>{busy ? "Checking library…" : "Check complete library"}</button><button type="button" className={styles.secondary} onClick={() => replaceText(example)}>Load synthetic example</button>{busy ? <button ref={cancelButtonRef} type="button" className={styles.secondary} onClick={cancel}>Cancel</button> : <button ref={clearButtonRef} type="button" className={styles.secondary} onClick={clearInput} disabled={!text}>Clear</button>}</div>
       {error && <p id="library-error" role="alert" className={styles.error}>{error}</p>}
       <p className={styles.status} aria-hidden="true">{status}</p>
       <p className={styles.srOnly} role="status" aria-live="polite" aria-atomic="true">{liveStatus}</p>
@@ -259,10 +364,10 @@ export function LibraryExplorer() {
       <div className={styles.actions}><button type="button" className={styles.secondary} onClick={downloadJson}>Save complete JSON report</button><button type="button" className={styles.secondary} onClick={downloadFilteredTsv} disabled={filteredRows.length === 0}>Export filtered TSV</button></div><p className={styles.caption}>The reports include your target IDs and sequences. Review them before sharing. No sequences are sent to DotMatch by this tool.</p>
       <div className={styles.toolbar}>
         <label className={styles.fieldSearch}>Search targets
-          <input type="search" className={styles.textInput} value={searchQuery} onChange={event => { setSearchQuery(event.target.value); setPage(0); }} placeholder={hasGenes ? "Target ID, gene, or sequence" : "Target ID or sequence"} autoComplete="off" spellCheck={false} />
+          <input ref={searchInputRef} type="search" className={styles.textInput} value={searchQuery} onChange={event => { tableStatusModeRef.current = "debounced"; setSearchQuery(event.target.value); setPage(0); }} placeholder={hasGenes ? "Target ID, gene, or sequence" : "Target ID or sequence"} autoComplete="off" spellCheck={false} />
         </label>
         <label className={styles.fieldFilter}>Ambiguity filter
-          <select className={styles.selectInput} value={statusFilter} onChange={event => { setStatusFilter(event.target.value as StatusFilter); setPage(0); }}>
+          <select className={styles.selectInput} value={statusFilter} onChange={event => { tableStatusModeRef.current = "immediate"; setStatusFilter(event.target.value as StatusFilter); setPage(0); }}>
             <option value="all">All targets ({report.target_count.toLocaleString()})</option>
             <option value="k0">Ambiguous at k=0</option>
             <option value="k1">Ambiguous at k=1</option>
@@ -272,8 +377,9 @@ export function LibraryExplorer() {
         </label>
         <button type="button" className={styles.secondary} onClick={resetFilters} disabled={!searchQuery && statusFilter === "all"}>Reset filters</button>
       </div>
-      <div className={styles.scroll} tabIndex={0} role="region" aria-label="Per-target collision audit"><table className={styles.table}><caption>{filteredRows.length === 0 ? `0 matching targets of ${report.target_count.toLocaleString()} checked targets` : `Showing ${(pageStart + 1).toLocaleString()}–${Math.min(pageStart + PAGE_SIZE, filteredRows.length).toLocaleString()} of ${filteredRows.length.toLocaleString()} matching targets (${report.target_count.toLocaleString()} total), ordered by ambiguity`}</caption><thead><tr><th scope="col">Target</th>{hasGenes && <th scope="col">Gene</th>}<th scope="col">Sequence</th><th scope="col">Exact read ambiguous at k=0</th><th scope="col">Exact read ambiguous at k=1</th><th scope="col">Ambiguous single substitutions</th></tr></thead><tbody>{pageRows.length === 0 ? <tr><td colSpan={hasGenes ? 6 : 5} className={styles.emptyRow}>No targets match the current search and filter. Choose All targets or reset filters.</td></tr> : pageRows.map(row => <tr key={row.id}><th scope="row">{row.id}</th>{hasGenes && <td>{row.gene || "—"}</td>}<td><code>{row.sequence}</code></td><td>{row.exact_ambiguous_k0 ? "Yes" : "No"}</td><td>{row.exact_ambiguous_k1 ? "Yes" : "No"}</td><td>{row.ambiguous_single_substitutions} of {row.possible_single_substitutions}</td></tr>)}</tbody></table></div>
-      {filteredRows.length > 0 && <div className={styles.pagination}><p className={styles.pageInfo}>Page {currentPage + 1} of {totalPages} · {filteredRows.length.toLocaleString()} matching {filteredRows.length === 1 ? "target" : "targets"}</p><div className={styles.pageButtons}><button type="button" className={styles.secondary} onClick={() => setPage(p => Math.max(0, p - 1))} disabled={currentPage === 0}>Previous</button><button type="button" className={styles.secondary} onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))} disabled={currentPage + 1 >= totalPages}>Next</button></div></div>}
+      <p className={styles.srOnly} role="status" aria-live="polite" aria-atomic="true">{tableStatus}</p>
+      <div ref={tableRegionRef} className={styles.scroll} tabIndex={0} role="region" aria-label="Per-target collision audit"><table className={styles.table}><caption>{filteredRows.length === 0 ? `0 matching targets of ${report.target_count.toLocaleString()} checked targets` : `Showing ${(pageStart + 1).toLocaleString()}–${Math.min(pageStart + PAGE_SIZE, filteredRows.length).toLocaleString()} of ${filteredRows.length.toLocaleString()} matching targets (${report.target_count.toLocaleString()} total), ordered by ambiguity`}</caption><thead><tr><th scope="col">Target</th>{hasGenes && <th scope="col">Gene</th>}<th scope="col">Sequence</th><th scope="col">Exact read ambiguous at k=0</th><th scope="col">Exact read ambiguous at k=1</th><th scope="col">Ambiguous single substitutions</th></tr></thead><tbody>{pageRows.length === 0 ? <tr><td colSpan={hasGenes ? 6 : 5} className={styles.emptyRow}>No targets match the current search and filter. Choose All targets or reset filters.</td></tr> : pageRows.map(row => <tr key={row.id}><th scope="row">{row.id}</th>{hasGenes && <td>{row.gene || "—"}</td>}<td><code>{row.sequence}</code></td><td>{row.exact_ambiguous_k0 ? "Yes" : "No"}</td><td>{row.exact_ambiguous_k1 ? "Yes" : "No"}</td><td>{row.ambiguous_single_substitutions} of {row.possible_single_substitutions}</td></tr>)}</tbody></table></div>
+      {filteredRows.length > 0 && <div className={styles.pagination}><p className={styles.pageInfo}>Page {currentPage + 1} of {totalPages} · {filteredRows.length.toLocaleString()} matching {filteredRows.length === 1 ? "target" : "targets"}</p><div className={styles.pageButtons}><button ref={prevPageButtonRef} type="button" className={styles.secondary} onClick={goToPreviousPage} disabled={currentPage === 0}>Previous</button><button ref={nextPageButtonRef} type="button" className={styles.secondary} onClick={goToNextPage} disabled={currentPage + 1 >= totalPages}>Next</button></div></div>}
       {report.witnesses.length > 0 && <details className={styles.detail}><summary>Inspect ambiguous observation examples</summary><p>Each sequence below fits multiple target IDs under the stated radius rule. Up to 12 observation examples and 8 IDs per example are displayed; totals and per-target results are calculated over the complete input.</p><div className={styles.scroll} tabIndex={0} role="region" aria-label="Ambiguous observations"><table className={styles.table}><thead><tr><th scope="col">Observed sequence</th><th scope="col">Candidate targets</th><th scope="col">Target IDs</th></tr></thead><tbody>{report.witnesses.map(witness => <tr key={witness.observation}><td><code>{witness.observation}</code></td><td>{witness.candidate_count}</td><td>{witness.target_ids.join(", ")}{witness.ids_truncated ? " …" : ""}</td></tr>)}</tbody></table></div>{report.witnesses_truncated && <p>Examples are truncated; the aggregate audit is not.</p>}</details>}
     </div>}
   </section>;
