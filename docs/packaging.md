@@ -53,8 +53,15 @@ checksums, and release notes:
 
 <https://github.com/dnncha/dotmatch/releases>
 
-Verify a downloaded artifact with the matching entry in `SHA256SUMS.txt` before
-installing it outside a package manager.
+Verify a downloaded artifact with the matching entry in `SHA256SUMS.txt` and
+its GitHub build provenance attestation before installing it outside a package
+manager:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+gh attestation verify dotmatch-<version>.tar.gz --repo dnncha/dotmatch
+gh attestation verify dotmatch-<version>-*.whl --repo dnncha/dotmatch
+```
 
 ## Container image
 
@@ -167,10 +174,12 @@ docker run --rm ghcr.io/dnncha/dotmatch:v<version> --version
 ```
 
 For a multi-architecture release, inspect the image index and confirm both
-recorded platforms are present:
+recorded platforms are present, then verify the image build provenance
+attestation against the manifest digest:
 
 ```bash
 docker buildx imagetools inspect ghcr.io/dnncha/dotmatch:v<version>
+gh attestation verify oci://ghcr.io/dnncha/dotmatch@<digest> --repo dnncha/dotmatch
 ```
 
 Check the Bioconda package in a new prefix:

@@ -130,3 +130,65 @@ def test_release_request_triggers_every_path_filtered_required_workflow():
         match = re.search(r"^  push:\n(.*?)(?=^  [a-z_]+:|^permissions:|^jobs:)", text, re.M | re.S)
         if match and "paths:" in match.group(1):
             assert ".github/release-request.json" in match.group(1), workflow
+
+
+def test_verify_attestations_checks_every_release_artifact_and_ghcr_digest(tmp_path, monkeypatch):
+    wheel = tmp_path / 'dotmatch-0.7.0-cp311-cp311-manylinux_2_17_x86_64.whl'
+    sdist = tmp_path / 'dotmatch-0.7.0.tar.gz'
+    wheel.write_bytes(b'wheel')
+    sdist.write_bytes(b'sdist')
+    expected = {wheel.name: 'a' * 64, sdist.name: 'b' * 64}
+    digest = 'sha256:' + 'c' * 64
+    calls = []
+
+    def fake_command(*args, **_kwargs):
+        calls.append(args)
+        return 'Verification succeeded!'
+
+    monkeypatch.setattr(release, 'command', fake_command)
+
+    outcome = release.verify_attestations(tmp_path, expected, digest)
+
+    assert outcome == {
+        'verified': True,
+        'artifacts': [wheel.name, sdist.name],
+        'ghcr_digest': digest,
+    }
+    assert calls == [
+        ('gh', 'attestation', 'verify', str(wheel), '--repo', release.REPOSITORY),
+        ('gh', 'attestation', 'verify', str(sdist), '--repo', release.REPOSITORY),
+        ('gh', 'attestation', 'verify', f'oci://ghcr.io/{release.REPOSITORY}@{digest}', '--repo', release.REPOSITORY),
+    ]
+
+
+def test_verify_attestations_raises_when_artifact_or_container_attestation_fails(tmp_path, monkeypatch):
+    import subprocess
+
+    wheel = tmp_path / 'dotmatch-0.7.0-cp311-cp311-macosx_14_0_arm64.whl'
+    wheel.write_bytes(b'wheel')
+    expected = {wheel.name: 'a' * 64}
+    digest = 'sha256:' + 'd' * 64
+
+    def fail_on_wheel(*args, **_kwargs):
+        raise subprocess.CalledProcessError(1, list(args))
+
+    monkeypatch.setattr(release, 'command', fail_on_wheel)
+    with pytest.raises(RuntimeError, match='Build provenance attestation verification failed for ' + wheel.name):
+        release.verify_attestations(tmp_path, expected, digest)
+
+    def fail_on_oci(*args, **_kwargs):
+        if str(args[3]).startswith('oci://'):
+            raise subprocess.CalledProcessError(1, list(args))
+        return 'ok'
+
+    monkeypatch.setattr(release, 'command', fail_on_oci)
+    with pytest.raises(RuntimeError, match='oci://ghcr.io/dnncha/dotmatch@' + digest):
+        release.verify_attestations(tmp_path, expected, digest)
+
+
+def test_publication_gate_verifies_and_records_attestations():
+    source = inspect.getsource(release.verify_publication)
+    assert 'verify_attestations(assets, expected, digest)' in source
+    assert "'attestations_verified': True" in source
+    assert "'attestations': attestations" in source
+

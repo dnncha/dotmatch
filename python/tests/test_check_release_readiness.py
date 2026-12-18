@@ -86,12 +86,12 @@ def _write_release_repo(root: Path) -> None:
         "packaging/bioconda/build.sh": "#!/usr/bin/env bash\nmake dotmatch libdotmatch.a shared\n",
         ".github/workflows/release.yml": (
             "permissions:\n"
-            "  id-token: write\n"
-            "  packages: write\n"
+            "  contents: read\n"
             "jobs:\n"
             "  preflight:\n"
             "    name: Release preflight gates\n"
             "    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n"
             "      - run: python -m pip install build pytest\n"
             "      - run: python -m pip install -r docs/requirements.txt\n"
             "      - run: make test\n"
@@ -103,10 +103,15 @@ def _write_release_repo(root: Path) -> None:
             "      - run: make python-package-test\n"
             "  container:\n"
             "    needs: [preflight]\n"
+            "    permissions:\n"
+            "      contents: read\n"
+            "      packages: write\n"
+            "      id-token: write\n"
+            "      attestations: write\n"
             "    steps:\n"
-            "      - uses: docker/setup-qemu-action@v4\n"
+            "      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4\n"
             "      - run: docker buildx build --platform linux/arm64 --load -t dotmatch:ci-arm64 .\n"
-            "      - uses: docker/metadata-action@v5\n"
+            "      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6\n"
             "        with:\n"
             "          images: ghcr.io/dnncha/dotmatch\n"
             "          labels: |\n"
@@ -116,67 +121,104 @@ def _write_release_repo(root: Path) -> None:
             "            org.opencontainers.image.documentation=https://dotmatch.readthedocs.io/\n"
             "            org.opencontainers.image.licenses=Apache-2.0\n"
             "            org.opencontainers.image.authors=Donncha O'Toole\n"
-            "      - uses: docker/login-action@v4\n"
+            "      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4\n"
             "        if: startsWith(github.ref, 'refs/tags/')\n"
             "        with:\n"
             "          registry: ghcr.io\n"
             "          username: ${{ github.actor }}\n"
             "          password: ${{ secrets.GITHUB_TOKEN }}\n"
-            "      - uses: docker/build-push-action@v6\n"
+            "      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7\n"
+            "        id: push\n"
             "        with:\n"
             "          platforms: linux/amd64,linux/arm64\n"
+            "      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4\n"
+            "        if: startsWith(github.ref, 'refs/tags/')\n"
+            "        with:\n"
+            "          subject-name: ghcr.io/dnncha/dotmatch\n"
+            "          subject-digest: ${{ steps.push.outputs.digest }}\n"
+            "          push-to-registry: true\n"
             "      - run: docker buildx imagetools inspect ghcr.io/dnncha/dotmatch:v0.1.0 --raw > ghcr-manifest.json\n"
             "      - run: python scripts/check_oci_manifest.py ghcr-manifest.json --require-platform linux/amd64 --require-platform linux/arm64\n"
             "      - run: docker image inspect dotmatch:ci --format '{{ index .Config.Labels \"org.opencontainers.image.version\" }}'\n"
             "  sdist:\n"
             "    steps:\n"
             "      - run: python scripts/check_python_wheel.py --sdist-only --out-dir dist\n"
-            "      - uses: actions/upload-artifact@v7\n"
+            "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n"
             "        with:\n"
             "          name: dotmatch-sdist\n"
             "          path: dist/*.tar.gz\n"
             "  wheel:\n"
             "    needs: [preflight]\n"
             "    steps:\n"
-            "      - uses: actions/upload-artifact@v7\n"
+            "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n"
             "        with:\n"
             "          name: dotmatch-wheel-macos\n"
             "          path: dist/*.whl\n"
             "  linux-repaired-wheels:\n"
             "    needs: [preflight]\n"
             "    steps:\n"
-            "      - uses: docker/setup-qemu-action@v4\n"
-            "      - uses: pypa/cibuildwheel@v3.3.0\n"
+            "      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4\n"
+            "      - uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0\n"
             "        env:\n"
             "          CIBW_ARCHS_LINUX: \"x86_64 aarch64\"\n"
             "      - run: python scripts/check_python_wheel.py --wheel-only --out-dir dist-linux --require-repaired-linux-architectures x86_64 aarch64\n"
-            "      - uses: actions/upload-artifact@v7\n"
+            "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n"
             "        with:\n"
             "          name: dotmatch-linux-repaired-wheels\n"
             "          path: dist-linux/*.whl\n"
             "  pypi-sdist:\n"
             "    name: Publish PyPI sdist, macOS wheel, and repaired Linux wheels\n"
             "    needs: [preflight, sdist, wheel, linux-repaired-wheels]\n"
+            "    permissions:\n"
+            "      id-token: write\n"
             "    steps:\n"
-            "      - uses: actions/download-artifact@v8\n"
+            "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8\n"
             "        with:\n"
             "          name: dotmatch-sdist\n"
             "          path: dist-pypi\n"
-            "      - uses: actions/download-artifact@v8\n"
+            "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8\n"
             "        with:\n"
             "          name: dotmatch-wheel-macos\n"
             "          path: dist-pypi\n"
-            "      - uses: actions/download-artifact@v8\n"
+            "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8\n"
             "        with:\n"
             "          name: dotmatch-linux-repaired-wheels\n"
             "          path: dist-pypi\n"
-            "      - uses: pypa/gh-action-pypi-publish@release/v1\n"
+            "      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1\n"
             "        with:\n"
             "          packages-dir: dist-pypi\n"
             "  github-release:\n"
             "    needs: [preflight, wheel, sdist, linux-repaired-wheels]\n"
+            "    permissions:\n"
+            "      contents: write\n"
+            "      id-token: write\n"
+            "      attestations: write\n"
             "    steps:\n"
-            "      - run: sha256sum * > SHA256SUMS.txt\n"
+            "      - run: sha256sum *.whl *.tar.gz > SHA256SUMS.txt\n"
+            "      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4\n"
+            "        with:\n"
+            "          subject-path: |\n"
+            "            dist/*.whl\n"
+            "            dist/*.tar.gz\n"
+        ),
+        ".github/workflows/approved-release.yml": (
+            "permissions:\n"
+            "  contents: read\n"
+            "jobs:\n"
+            "  candidate:\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n"
+            "      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7\n"
+        ),
+        ".github/workflows/release-retry.yml": (
+            "permissions:\n"
+            "  contents: read\n"
+            "  actions: write\n"
+            "jobs:\n"
+            "  retry:\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n"
+            "      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7\n"
         ),
         "docs/packaging.md": (
             "# Packaging\n\n"
@@ -596,3 +638,58 @@ def test_release_readiness_requires_docs_tooling_in_preflight(tmp_path):
     result = checker.audit(tmp_path)
 
     assert any("preflight job must install documentation tooling" in failure for failure in result.failures)
+
+
+def test_release_readiness_rejects_mutable_action_refs_in_release_workflows(tmp_path):
+    checker = _load_checker()
+    _write_release_repo(tmp_path)
+    release_wf = tmp_path / ".github" / "workflows" / "release.yml"
+    release_wf.write_text(
+        release_wf.read_text(encoding="utf-8").replace(
+            "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1",
+            "pypa/gh-action-pypi-publish@release/v1",
+        ),
+        encoding="utf-8",
+    )
+    approved_wf = tmp_path / ".github" / "workflows" / "approved-release.yml"
+    approved_wf.write_text(
+        approved_wf.read_text(encoding="utf-8").replace(
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7",
+            "actions/checkout@v7",
+        ),
+        encoding="utf-8",
+    )
+    retry_wf = tmp_path / ".github" / "workflows" / "release-retry.yml"
+    retry_wf.write_text(
+        retry_wf.read_text(encoding="utf-8").replace(
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7",
+            "actions/setup-python@v7",
+        ),
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any("release.yml" in failure and "40-character commit SHA" in failure for failure in result.failures)
+    assert any("approved-release.yml" in failure and "40-character commit SHA" in failure for failure in result.failures)
+    assert any("release-retry.yml" in failure and "40-character commit SHA" in failure for failure in result.failures)
+
+
+def test_release_readiness_requires_provenance_attestations_and_permissions(tmp_path):
+    checker = _load_checker()
+    _write_release_repo(tmp_path)
+    release_wf = tmp_path / ".github" / "workflows" / "release.yml"
+    release_wf.write_text(
+        release_wf.read_text(encoding="utf-8")
+        .replace("      attestations: write\n", "")
+        .replace("      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4\n", ""),
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any("container job must request attestations: write" in failure for failure in result.failures)
+    assert any("container job must attest container image build provenance" in failure for failure in result.failures)
+    assert any("github-release job must request attestations: write" in failure for failure in result.failures)
+    assert any("github-release job must attest release artifact build provenance" in failure for failure in result.failures)
+
