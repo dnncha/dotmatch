@@ -2113,3 +2113,156 @@ def test_assay_approve_rejects_show_with_start(tmp_path: Path) -> None:
     assert rc.returncode == 2
     assert "--show cannot be combined with --start" in rc.stderr
     assert 'status = "draft"' in spec.read_text(encoding="utf-8")
+
+
+def test_reliability_report_uses_shared_shell_metadata_headers_and_severity_pills(tmp_path: Path) -> None:
+    from dotmatch._html_report import STATIC_REPORT_CSP
+    from dotmatch.assayspec import (
+        ASSAY_FIX_COLUMNS,
+        RELIABILITY_FINDING_COLUMNS,
+        _write_reliability_report,
+    )
+
+    assert RELIABILITY_FINDING_COLUMNS == [
+        "finding_id",
+        "severity",
+        "stage",
+        "sample_id",
+        "metric",
+        "observed",
+        "threshold",
+        "message",
+        "recommended_action",
+        "source_artifact",
+    ]
+    assert ASSAY_FIX_COLUMNS == [
+        "fix_id",
+        "finding_id",
+        "section",
+        "key",
+        "current_value",
+        "suggested_value",
+        "rationale",
+    ]
+
+    report_path = tmp_path / "reliability_report.html"
+    summary = {
+        "overall_status": "blocked",
+        "backend": {"authority": "cpu", "gpu_status": "not_requested"},
+        "evidence_boundary": {"status": "supported", "claim_boundary": "fixed-window/exact"},
+        "assay_fixes": [
+            {
+                "fix_id": "fix_1",
+                "finding_id": "unsafe_targets",
+                "section": "assignment",
+                "key": "k",
+                "current_value": "1",
+                "suggested_value": "0",
+                "rationale": "Avoid ambiguous one-edit collisions.",
+            }
+        ],
+        "findings": [
+            {
+                "finding_id": "f_blocked",
+                "severity": "blocked",
+                "stage": "preflight",
+                "sample_id": "sample_a",
+                "metric": "safe_at_k1",
+                "observed": "false",
+                "threshold": "true",
+                "message": "Library has collisions.",
+                "recommended_action": "Use exact matching.",
+                "source_artifact": "audit_summary.json",
+            },
+            {
+                "finding_id": "f_error",
+                "severity": "error",
+                "stage": "postrun",
+                "sample_id": "sample_a",
+                "metric": "assignment_rate",
+                "observed": "0.50",
+                "threshold": ">= 0.80",
+                "message": "Low assignment rate.",
+                "recommended_action": "Inspect offset.",
+                "source_artifact": "sample_qc.tsv",
+            },
+            {
+                "finding_id": "f_warn",
+                "severity": "warning",
+                "stage": "postrun",
+                "sample_id": "sample_a",
+                "metric": "gini_index",
+                "observed": "0.55",
+                "threshold": "<= 0.50",
+                "message": "Elevated Gini index.",
+                "recommended_action": "Review library skew.",
+                "source_artifact": "crispr_qc.json",
+            },
+            {
+                "finding_id": "f_info",
+                "severity": "info",
+                "stage": "preflight",
+                "sample_id": "",
+                "metric": "gpu",
+                "observed": "off",
+                "threshold": "n/a",
+                "message": "CPU authority active.",
+                "recommended_action": "None.",
+                "source_artifact": "reliability_summary.json",
+            },
+        ],
+    }
+    _write_reliability_report(report_path, summary)
+    html_text = report_path.read_text(encoding="utf-8")
+
+    assert '<html lang="en">' in html_text
+    assert '<meta name="viewport" content="width=device-width,initial-scale=1">' in html_text
+    assert f'<meta http-equiv="Content-Security-Policy" content="{STATIC_REPORT_CSP}">' in html_text
+    assert "<th>Property</th><th>Value</th>" in html_text
+    assert "<th>Name</th><th>Path</th>" not in html_text
+    assert "fixed-window/exact" in html_text
+    assert '<div class="scroll"' in html_text
+
+    for header in (
+        "Finding ID",
+        "Severity",
+        "Sample ID",
+        "Recommended Action",
+        "Source Artifact",
+        "Fix ID",
+        "Current Value",
+        "Suggested Value",
+    ):
+        assert f"<th>{header}</th>" in html_text
+    for raw_header in ("finding_id", "sample_id", "recommended_action", "current_value", "suggested_value"):
+        assert f"<th>{raw_header}</th>" not in html_text
+
+    assert '<td><span class="pill bad">blocked</span></td>' in html_text
+    assert '<td><span class="pill bad">error</span></td>' in html_text
+    assert '<td><span class="pill warn">warning</span></td>' in html_text
+    assert '<td><span class="pill info">info</span></td>' in html_text
+
+    empty_report = tmp_path / "empty_reliability_report.html"
+    _write_reliability_report(empty_report, {"overall_status": "passed", "backend": {}, "evidence_boundary": {}})
+    empty_html = empty_report.read_text(encoding="utf-8")
+    assert "No backend metadata recorded." in empty_html
+    assert "No evidence boundary metadata recorded." in empty_html
+    assert "No artifacts recorded." not in empty_html
+
+
+def test_assay_report_uses_shared_shell_and_scroll_wrappers(tmp_path: Path) -> None:
+    from dotmatch._html_report import STATIC_REPORT_CSP
+
+    subprocess.run(["make", "dotmatch"], cwd=ROOT, check=True)
+    spec = _write_count_spec(tmp_path)
+    rc = _run_cli(["assay", "run", str(spec)], env={"DOTMATCH_NATIVE_CLI": str(ROOT / "dotmatch")})
+    assert rc.returncode == 0, rc.stderr
+
+    out_dir = tmp_path / "assay_out"
+    assay_html = (out_dir / "assay_report.html").read_text(encoding="utf-8")
+    assert '<html lang="en">' in assay_html
+    assert '<meta name="viewport" content="width=device-width,initial-scale=1">' in assay_html
+    assert f'<meta http-equiv="Content-Security-Policy" content="{STATIC_REPORT_CSP}">' in assay_html
+    assert '<div class="scroll"' in assay_html
+    assert "<th>Name</th><th>Path</th>" in assay_html
+

@@ -340,3 +340,26 @@ def test_assets_avoid_jargon_british_spelling_and_raw_error_leaks():
     assert "Invalid or duplicate row number." in assets_source
     assert "instanceof ReviewError" in assets_source
 
+
+def test_mobile_css_keeps_nav_bar_and_magnitude_column_visible():
+    assets = sys.modules["sensitivity_review_assets"]
+    mobile_block = re.search(r"@media\(max-width:760px\)\{(.*)\}", assets.CSS)
+    assert mobile_block is not None
+    rules = mobile_block.group(1)
+    assert ".rail nav,.rail .sub,.local{display:none}" not in rules
+    assert ".rail nav{display:flex;flex-direction:row" in rules
+    assert ".guide-table th:last-child,.guide-table td:last-child{display:none}" not in rules
+    assert ".guide-table{min-width:520px}" in rules
+
+
+def test_guide_dialog_provides_inline_attach_action_without_below_copy():
+    assets = sys.modules["sensitivity_review_assets"]
+    assert 'btn.id="dialog-attach-reads"' in assets.JS
+    assert '$("read-file").click()' in assets.JS
+    assert 'readTable(attached?attached.filter(r=>changedForPair(r)&&(r[left+"_target_id"]===g[0]||r[right+"_target_id"]===g[0])):[],$("detail-reads"),true)' in assets.JS
+    assert "This run did not record read_changes.tsv." in assets.JS
+    dialog_branch = re.search(r"if\(inDialog\)\{(.*?)return;\}", assets.JS)
+    assert dialog_branch is not None
+    assert "below" not in dialog_branch.group(1).lower()
+
+

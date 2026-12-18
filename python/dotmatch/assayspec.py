@@ -22,6 +22,7 @@ from typing import Any, TypedDict, cast
 from urllib.parse import quote
 
 from . import __version__ as PYTHON_PACKAGE_VERSION
+from ._html_report import humanize_column_label, render_html_report, scroll_table, status_pill
 from ._types import AssayMode, AssayStatus, AssayType
 from .core import MATCH_AMBIGUOUS, MATCH_NONE, MATCH_UNIQUE, Matcher
 from .native import find_native_cli
@@ -4449,17 +4450,17 @@ def _write_assay_fixes(path: Path, fixes: Sequence[Mapping[str, str]]) -> None:
 def _html_assay_fixes_table(fixes: Sequence[Mapping[str, str]]) -> str:
     if not fixes:
         return "<p class=\"ok\">No assay.toml edits were suggested.</p>"
-    rows = ["<table><tr>"]
+    rows = ["<table><thead><tr>"]
     for column in ASSAY_FIX_COLUMNS:
-        rows.append(f"<th>{html.escape(column)}</th>")
-    rows.append("</tr>")
+        rows.append(f"<th>{html.escape(humanize_column_label(column))}</th>")
+    rows.append("</tr></thead><tbody>")
     for fix in fixes:
         rows.append("<tr>")
         for column in ASSAY_FIX_COLUMNS:
             rows.append(f"<td>{html.escape(str(fix.get(column, '')))}</td>")
         rows.append("</tr>")
-    rows.append("</table>")
-    return "".join(rows)
+    rows.append("</tbody></table>")
+    return scroll_table("".join(rows), aria_label="Recommended assay fixes")
 
 
 def _finding(
@@ -4547,43 +4548,45 @@ def _write_reliability_manifest_summary(path: Path, summary: Mapping[str, Any]) 
 def _write_reliability_report(path: Path, summary: Mapping[str, Any]) -> None:
     evidence = summary.get("evidence_boundary", {}) or {}
     backend = summary.get("backend", {}) or {}
+    overall_status = str(summary.get("overall_status", ""))
     sections = [
-        "<!doctype html>",
-        "<html><head><meta charset=\"utf-8\"><title>DotMatch Reliability Report</title>",
-        "<style>body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;margin:32px;color:#18212f}"
-        "table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #d8dee4;padding:7px 9px;text-align:left;vertical-align:top}"
-        "th{background:#eef2f7}.ok{color:#1a7f37}.warn{color:#9a6700}.bad{color:#cf222e}code{background:#eef2f7;padding:2px 4px;border-radius:4px}</style>",
-        "</head><body>",
         "<h1>DotMatch Reliability Report</h1>",
-        f"<p>Status: <strong>{html.escape(str(summary.get('overall_status', '')))}</strong></p>",
+        f"<p>Status: {status_pill(overall_status)}</p>",
         "<h2>Backend</h2>",
-        _mapping_table(backend),
+        _metadata_table(backend, empty_message="No backend metadata recorded.", aria_label="Backend metadata"),
         "<h2>Evidence Boundary</h2>",
-        _mapping_table(evidence),
+        _metadata_table(
+            evidence,
+            empty_message="No evidence boundary metadata recorded.",
+            aria_label="Evidence boundary metadata",
+        ),
         "<h2>Recommended Assay Fixes</h2>",
         _html_assay_fixes_table(summary.get("assay_fixes", []) or []),
         "<h2>Findings</h2>",
         _html_findings_table(summary.get("findings", []) or []),
-        "</body></html>\n",
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(sections), encoding="utf-8")
+    path.write_text(render_html_report("DotMatch Reliability Report", "".join(sections)), encoding="utf-8")
 
 
 def _html_findings_table(findings: Sequence[Mapping[str, str]]) -> str:
     if not findings:
         return "<p class=\"ok\">No reliability findings were recorded.</p>"
-    rows = ["<table><tr>"]
+    rows = ["<table><thead><tr>"]
     for column in RELIABILITY_FINDING_COLUMNS:
-        rows.append(f"<th>{html.escape(column)}</th>")
-    rows.append("</tr>")
+        rows.append(f"<th>{html.escape(humanize_column_label(column))}</th>")
+    rows.append("</tr></thead><tbody>")
     for finding in findings:
         rows.append("<tr>")
         for column in RELIABILITY_FINDING_COLUMNS:
-            rows.append(f"<td>{html.escape(str(finding.get(column, '')))}</td>")
+            value = str(finding.get(column, ""))
+            if column == "severity":
+                rows.append(f"<td>{status_pill(value)}</td>")
+            else:
+                rows.append(f"<td>{html.escape(value)}</td>")
         rows.append("</tr>")
-    rows.append("</table>")
-    return "".join(rows)
+    rows.append("</tbody></table>")
+    return scroll_table("".join(rows), aria_label="Reliability findings")
 
 
 def _write_manifest_summary(plan: AssayPlan, manifest: Mapping[str, Any]) -> None:
@@ -4637,19 +4640,14 @@ def _write_assay_report(plan: AssayPlan, manifest: Mapping[str, Any]) -> None:
     status = "Needs Review" if failed_commands or warnings or production_warnings else "Ready"
     status_class = "warn" if status == "Needs Review" else "ok"
 
+    assay_css = (
+        ".lede{color:#4b5563;margin:0 0 20px}"
+        ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}"
+        ".card{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:14px}"
+        ".label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}"
+        ".value{font-size:20px;font-weight:650;margin-top:4px}"
+    )
     sections: list[str] = [
-        "<!doctype html>",
-        "<html><head><meta charset=\"utf-8\"><title>DotMatch Assay Report</title>",
-        "<style>",
-        "body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;margin:0;color:#18212f;background:#f7f9fb;line-height:1.45}",
-        "main{max-width:1180px;margin:0 auto;padding:32px}",
-        "h1{font-size:32px;margin:0 0 8px}h2{margin-top:28px;border-bottom:1px solid #d8dee4;padding-bottom:6px}",
-        ".lede{color:#4b5563;margin:0 0 20px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}",
-        ".card{background:#fff;border:1px solid #d8dee4;border-radius:8px;padding:14px}.label{font-size:12px;color:#57606a;text-transform:uppercase;letter-spacing:.04em}",
-        ".value{font-size:20px;font-weight:650;margin-top:4px}.ok{color:#1a7f37}.warn{color:#9a6700}.bad{color:#cf222e}",
-        "table{border-collapse:collapse;width:100%;background:#fff;margin:12px 0}th,td{border:1px solid #d8dee4;padding:7px 9px;text-align:left;vertical-align:top}th{background:#eef2f7}",
-        "code{background:#eef2f7;padding:2px 4px;border-radius:4px}a{color:#0969da}.empty{color:#6e7781}",
-        "</style></head><body><main>",
         "<h1>DotMatch Assay Report</h1>",
         "<p class=\"lede\">Workflow-facing summary for a fixed-window known-target assay. Ambiguous reads are not silently counted.</p>",
         "<h2>Run Status</h2>",
@@ -4679,10 +4677,12 @@ def _write_assay_report(plan: AssayPlan, manifest: Mapping[str, Any]) -> None:
         _mapping_table(artifacts, path.parent),
         "<h2>Native Commands</h2>",
         _commands_table(manifest.get("commands", []) or [], path.parent),
-        "</main></body></html>\n",
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(sections), encoding="utf-8")
+    path.write_text(
+        render_html_report("DotMatch Assay Report", "".join(sections), extra_css=assay_css),
+        encoding="utf-8",
+    )
 
 
 def _metric_card(label: str, value: str, css_class: str = "") -> str:
@@ -4697,7 +4697,7 @@ def _sample_count(assay: AssaySpec) -> int:
 
 
 def _samples_table(assay: AssaySpec) -> str:
-    rows = ["<table><tr><th>Sample</th><th>FASTQ</th></tr>"]
+    rows = ["<table><thead><tr><th>Sample</th><th>FASTQ</th></tr></thead><tbody>"]
     if assay.mode == "count":
         for sample in _samples(assay.data):
             rows.append(
@@ -4721,8 +4721,8 @@ def _samples_table(assay: AssaySpec) -> str:
                 html.escape(Path(str(assay.data.get("reads", ""))).name),
             )
         )
-    rows.append("</table>")
-    return "".join(rows)
+    rows.append("</tbody></table>")
+    return scroll_table("".join(rows), aria_label="Input samples")
 
 
 def _sample_qc_table(path: Path | None) -> str:
@@ -4789,21 +4789,49 @@ def _warnings_html(warnings: Sequence[str]) -> str:
     return f"<ul class=\"warn\">{items}</ul>"
 
 
+def _format_metadata_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        if all(isinstance(item, (str, int, float, bool)) for item in value):
+            return ", ".join(_format_metadata_value(item) for item in value)
+        return json.dumps(value, sort_keys=True)
+    if isinstance(value, Mapping):
+        return json.dumps(dict(value), sort_keys=True)
+    return str(value)
+
+
+def _metadata_table(
+    mapping: Mapping[str, Any],
+    *,
+    empty_message: str = "No metadata recorded.",
+    aria_label: str | None = None,
+) -> str:
+    if not mapping:
+        return f"<p class=\"empty\">{html.escape(empty_message)}</p>"
+    rows = ["<table><thead><tr><th>Property</th><th>Value</th></tr></thead><tbody>"]
+    for key in sorted(mapping):
+        value = _format_metadata_value(mapping[key])
+        rows.append(f"<tr><td>{html.escape(str(key))}</td><td>{html.escape(value)}</td></tr>")
+    rows.append("</tbody></table>")
+    return scroll_table("".join(rows), aria_label=aria_label)
+
+
 def _mapping_table(mapping: Mapping[str, Any], report_dir: Path | None = None) -> str:
     if not mapping:
         return "<p class=\"empty\">No artifacts recorded.</p>"
-    rows = ["<table><tr><th>Name</th><th>Path</th></tr>"]
+    rows = ["<table><thead><tr><th>Name</th><th>Path</th></tr></thead><tbody>"]
     for key in sorted(mapping):
         value = str(mapping[key])
         rows.append(f"<tr><td>{html.escape(str(key))}</td><td>{_artifact_link(value, report_dir)}</td></tr>")
-    rows.append("</table>")
-    return "".join(rows)
+    rows.append("</tbody></table>")
+    return scroll_table("".join(rows), aria_label="Artifacts")
 
 
 def _commands_table(commands: Sequence[Mapping[str, Any]], report_dir: Path) -> str:
     if not commands:
         return "<p class=\"empty\">No native commands were recorded.</p>"
-    rows = ["<table><tr><th>Step</th><th>Exit</th><th>Command</th></tr>"]
+    rows = ["<table><thead><tr><th>Step</th><th>Exit</th><th>Command</th></tr></thead><tbody>"]
     for command in commands:
         argv = " ".join(shlex.quote(_report_path_label(str(part), report_dir)) for part in command.get("argv", []))
         rows.append(
@@ -4813,8 +4841,8 @@ def _commands_table(commands: Sequence[Mapping[str, Any]], report_dir: Path) -> 
                 html.escape(argv),
             )
         )
-    rows.append("</table>")
-    return "".join(rows)
+    rows.append("</tbody></table>")
+    return scroll_table("".join(rows), aria_label="Native commands")
 
 
 def _tsv_preview_table(path: Path, max_rows: int) -> str:
@@ -4824,13 +4852,13 @@ def _tsv_preview_table(path: Path, max_rows: int) -> str:
         return "<p class=\"empty\">Preview unavailable.</p>"
     if not lines:
         return "<p class=\"empty\">File is empty.</p>"
-    rows = ["<table>"]
-    for row_index, line in enumerate(lines[:max_rows]):
-        tag = "th" if row_index == 0 else "td"
-        cells = "".join(f"<{tag}>{html.escape(_html_table_cell(cell))}</{tag}>" for cell in line.split("\t"))
+    header_cells = "".join(f"<th>{html.escape(_html_table_cell(cell))}</th>" for cell in lines[0].split("\t"))
+    rows = [f"<table><thead><tr>{header_cells}</tr></thead><tbody>"]
+    for line in lines[1:max_rows]:
+        cells = "".join(f"<td>{html.escape(_html_table_cell(cell))}</td>" for cell in line.split("\t"))
         rows.append(f"<tr>{cells}</tr>")
-    rows.append("</table>")
-    return "".join(rows)
+    rows.append("</tbody></table>")
+    return scroll_table("".join(rows), aria_label=f"Preview of {path.name}")
 
 
 def _html_table_cell(value: str) -> str:

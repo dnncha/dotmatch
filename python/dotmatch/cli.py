@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TextIO, cast
 
 from . import __version__
+from ._html_report import render_html_report, scroll_table, status_pill
 from ._types import CrisprCountMatrix, require_float
 from .agent_tools import command_agent
 from .assayspec import FASTQ_SUFFIXES, AssaySpecError, command_assay, scaffold_assay_project
@@ -1721,19 +1722,7 @@ def _write_barcode_autopsy_reports(out_dir: Path, provenance: dict[str, object])
     html_commands = "\n".join(f"<li><code>{html.escape(line)}</code></li>" for line in command_lines if line) or "<li>No commands recorded.</li>"
     html_artifacts = "\n".join(f"<li><code>{html.escape(line)}</code></li>" for line in artifact_lines) or "<li>No artifacts recorded.</li>"
     html_findings = "\n".join(f"<li>{html.escape(line)}</li>" for line in finding_lines) or "<li>No review findings.</li>"
-    html_doc = f"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>DotMatch Barcode Troubleshooting Report</title>
-  <style>
-    body {{ margin: 2rem; color: #111816; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
-    .panel {{ border-top: 1px solid #dfe7e2; padding: 1rem 0; }}
-    code {{ background: #eef6f2; padding: 0.1rem 0.25rem; }}
-  </style>
-</head>
-<body>
-  <h1>Barcode Troubleshooting Report</h1>
+    body_html = f"""<h1>Barcode Troubleshooting Report</h1>
   <p>DotMatch reports how fixed-window barcode reads were assigned, rejected, or flagged for review.</p>
   <p><strong>Speed is reported only after the comparator settings are documented.</strong></p>
   <section class="panel"><h2>Decision Summary</h2><p>Inference status: <strong>{html.escape(str(inference_status))}</strong>; assignment rate: <strong>{html.escape(run_assignment_rate)}</strong>; top finding: <strong>{html.escape(findings[0]['finding'] if findings else diagnosis)}</strong>.</p></section>
@@ -1745,10 +1734,12 @@ def _write_barcode_autopsy_reports(out_dir: Path, provenance: dict[str, object])
   <section class="panel"><h2>Workflow handoff</h2><p>Stable TSV, JSON, FASTQ, HTML, and MultiQC custom-content artifacts are emitted for workflow systems.</p></section>
   <h2>QC Checklist</h2><ul><li>Exact command provenance is recorded in <code>provenance.json</code>.</li><li>Offset evidence is recorded in <code>offset_scan.tsv</code>.</li><li>Barcode collision safety is recorded under <code>audit/</code> and summarized in <code>correction_safety.tsv</code>.</li><li>Ambiguous and unmatched reads are retained when requested instead of being silently assigned.</li><li>Benchmark notes stay tied to documented comparator settings.</li></ul>
   <h2>Commands</h2><ul>{html_commands}</ul>
-  <h2>Artifacts</h2><ul>{html_artifacts}</ul>
-</body>
-</html>
-"""
+  <h2>Artifacts</h2><ul>{html_artifacts}</ul>"""
+    html_doc = render_html_report(
+        "DotMatch Barcode Troubleshooting Report",
+        body_html,
+        extra_css=".panel{border-top:1px solid var(--line);padding:1rem 0}",
+    )
     (out_dir / "report.html").write_text(html_doc, encoding="utf-8")
 
 
@@ -2194,7 +2185,7 @@ def _write_crispr_qc_html(report: dict[str, object], path: str | Path) -> None:
     rows = "\n".join(
         "<tr>"
         f"<td>{html.escape(sample_id)}</td>"
-        f"<td>{html.escape(str(metrics.get('qc_status', '')))}</td>"
+        f"<td>{status_pill(str(metrics.get('qc_status', '')))}</td>"
         f"<td>{_fmt(metrics.get('assignment_rate'))}</td>"
         f"<td>{_fmt(metrics.get('coverage_fraction'))}</td>"
         f"<td>{_fmt(metrics.get('zero_count_fraction'))}</td>"
@@ -2211,35 +2202,24 @@ def _write_crispr_qc_html(report: dict[str, object], path: str | Path) -> None:
         f"<li><strong>{html.escape(str(key))}</strong>: {html.escape(str(value))}</li>"
         for key, value in library.items()
     )
-    document = f"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>DotMatch CRISPR QC Report</title>
-  <style>
-    body {{ margin: 2rem; color: #101513; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
-    table {{ border-collapse: collapse; width: 100%; }}
-    th, td {{ border: 1px solid #dfe7e2; padding: 0.55rem; text-align: left; }}
-    th {{ background: #eef6f2; }}
-    code {{ background: #eef6f2; padding: 0.1rem 0.25rem; }}
-  </style>
-</head>
-<body>
-  <h1>DotMatch CRISPR QC Report</h1>
-  <p>Status: <strong>{html.escape(str(report["status"]))}</strong></p>
+    sample_qc_table = scroll_table(
+        "<table>"
+        "<thead><tr><th>Sample</th><th>Status</th><th>Assignment</th><th>Coverage</th>"
+        "<th>Zero guides</th><th>Gini</th><th>Top 1%</th></tr></thead>"
+        f"<tbody>{rows}</tbody>"
+        "</table>",
+        aria_label="Sample QC",
+    )
+    body_html = f"""<h1>DotMatch CRISPR QC Report</h1>
+  <p>Status: {status_pill(str(report["status"]))}</p>
   <p>{html.escape(str(report["interpretation"]))}</p>
   <h2>Sample QC</h2>
-  <table>
-    <thead><tr><th>Sample</th><th>Status</th><th>Assignment</th><th>Coverage</th><th>Zero guides</th><th>Gini</th><th>Top 1%</th></tr></thead>
-    <tbody>{rows}</tbody>
-  </table>
+  {sample_qc_table}
   <h2>Guide Library Audit</h2>
   <ul>{library_items}</ul>
   <h2>Warnings</h2>
-  <ul>{warning_items}</ul>
-</body>
-</html>
-"""
+  <ul>{warning_items}</ul>"""
+    document = render_html_report("DotMatch CRISPR QC Report", body_html)
     with _open_text(path, "wt") as fh:
         fh.write(document)
 
