@@ -271,7 +271,7 @@ def run_benchmark(dotmatch: Path, work: Path) -> dict[str, str]:
         str(sample_qc),
     ]
     start = time.perf_counter()
-    proc = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
     seconds = time.perf_counter() - start
     mismatches = validation_mismatches(summary, fixture.expected) if summary.exists() else ["summary missing"]
     row = {
@@ -358,7 +358,7 @@ def run_public_dotmatch(
         str(sample_qc),
     ]
     start = time.perf_counter()
-    proc = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
     seconds = time.perf_counter() - start
     ok = proc.returncode == 0 and summary.exists()
     row = {

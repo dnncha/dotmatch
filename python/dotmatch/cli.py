@@ -1136,7 +1136,7 @@ def _read_json_if_exists(path: str | Path) -> dict[str, object]:
 def _native_completed(argv: Sequence[str]) -> dict[str, object]:
     native = find_native_cli()
     command = [str(native), *argv]
-    completed = subprocess.run(command, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    completed = subprocess.run(command, check=False, text=True, capture_output=True)
     return {
         "argv": command,
         "exit_code": int(completed.returncode),

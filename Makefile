@@ -494,7 +494,7 @@ typecheck: | dev-env
 
 lint: | dev-env
 	$(TYPE_PYTHON) -m ruff check $(TYPED_PYTHON_SOURCES)
-	$(TYPE_PYTHON) -m ruff check --select F python scripts tests tools examples
+	$(TYPE_PYTHON) -m ruff check --select F,UP022 python scripts tests tools examples
 
 examples-test: shared | dev-env
 	DOTMATCH_LIB=$(CURDIR)/libdotmatch.$(SHARED_EXT) PYTHONPATH=$(CURDIR)/python $(TYPE_PYTHON) -m pytest python/tests/test_examples_typed.py python/tests/test_doctests.py

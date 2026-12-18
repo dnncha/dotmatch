@@ -472,7 +472,7 @@ def run_assay_plan(plan: AssayPlan, *, skip_audit: bool = False) -> int:
         print(f"dotmatch assay: {exc}", file=sys.stderr)
         return 2
     manifest["native_cli"] = str(native)
-    version = subprocess.run([str(native), "--version"], check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    version = subprocess.run([str(native), "--version"], check=False, text=True, capture_output=True)
     manifest["native_version"] = version.stdout.strip() if version.returncode == 0 else ""
 
     for step in plan.steps:
@@ -481,7 +481,7 @@ def run_assay_plan(plan: AssayPlan, *, skip_audit: bool = False) -> int:
         if step.name.startswith("audit"):
             Path(step.argv[-1]).parent.mkdir(parents=True, exist_ok=True)
         argv = _resolve_native(step.argv, native)
-        result = subprocess.run(argv, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(argv, check=False, text=True, capture_output=True)
         command_record = {
             "name": step.name,
             "argv": argv,
@@ -1927,8 +1927,7 @@ def _autopsy_count(assay: AssaySpec, native: Path, out_dir: Path, findings: list
         _resolve_native(_audit_cmd(_spec_path(assay, "targets"), audit_dir, assay.k), native),
         check=False,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     _add_audit_findings(audit_dir / "audit_summary.json", findings, "targets")
     for sample in _samples(assay.data):
@@ -1957,7 +1956,7 @@ def _autopsy_count(assay: AssaySpec, native: Path, out_dir: Path, findings: list
             "--out",
             str(top),
         ]
-        subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(cmd, check=False, text=True, capture_output=True)
         _add_top_unmatched_findings(top, findings, sample_id)
 
 
@@ -1971,8 +1970,7 @@ def _autopsy_demux(assay: AssaySpec, native: Path, out_dir: Path, findings: list
         _resolve_native(_audit_cmd(_spec_path(assay, "barcodes"), audit_dir, assay.k), native),
         check=False,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     _add_audit_findings(audit_dir / "audit_summary.json", findings, "barcodes")
     length = extract["length"]
@@ -1986,7 +1984,7 @@ def _autopsy_demux(assay: AssaySpec, native: Path, out_dir: Path, findings: list
         "--target-start", str(extract["start"]), "--target-length", str(length), "--k", str(min(int(assignment.get("k", 1)), 1)),
         "--offset-window", "5", "--top", "100", "--out", str(top),
     ]
-    subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    subprocess.run(cmd, check=False, text=True, capture_output=True)
     _add_top_unmatched_findings(top, findings, "reads")
 
 
@@ -2003,8 +2001,7 @@ def _autopsy_pair(assay: AssaySpec, native: Path, out_dir: Path, findings: list[
             _resolve_native(_audit_cmd(_spec_path(assay, target_key), audit_dir, assay.k), native),
             check=False,
             text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
         )
         _add_audit_findings(audit_dir / "audit_summary.json", findings, side)
         extract = _table(assay.data, extract_key)
@@ -2016,7 +2013,7 @@ def _autopsy_pair(assay: AssaySpec, native: Path, out_dir: Path, findings: list[
             "--target-start", str(extract["start"]), "--target-length", str(extract["length"]), "--k", str(min(int(assignment.get("k", 1)), 1)),
             "--offset-window", "5", "--top", "100", "--out", str(top),
         ]
-        subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(cmd, check=False, text=True, capture_output=True)
         _add_top_unmatched_findings(top, findings, side)
 
 
@@ -3007,7 +3004,7 @@ def _preflight_for_assay_start(plan: AssayPlan) -> str:
             continue
         Path(step.argv[-1]).parent.mkdir(parents=True, exist_ok=True)
         argv = _resolve_native(step.argv, native)
-        result = subprocess.run(argv, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(argv, check=False, text=True, capture_output=True)
         manifest["commands"].append(
             {
                 "name": step.name,

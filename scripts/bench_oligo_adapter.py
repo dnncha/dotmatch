@@ -217,7 +217,7 @@ def run_benchmark(dotmatch: Path, work: Path) -> list[dict[str, str]]:
         str(sample_qc),
     ]
     start = time.perf_counter()
-    proc = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
     seconds = time.perf_counter() - start
     stats = summary_stats(summary) if summary.exists() else {
         "n_reads": "0",
@@ -311,7 +311,7 @@ def run_public_dotmatch(
         str(sample_qc),
     ]
     start = time.perf_counter()
-    proc = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
     seconds = time.perf_counter() - start
     ok = proc.returncode == 0 and summary.exists()
     row = {

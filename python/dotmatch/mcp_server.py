@@ -263,7 +263,7 @@ def _read_json(path: Path) -> Any:
 def _run_cli(argv: Sequence[str]) -> dict[str, Any]:
     command = [sys.executable, "-m", "dotmatch", *argv]
     completed = subprocess.run(
-        command, check=False, text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        command, check=False, text=True, stdin=subprocess.DEVNULL, capture_output=True
     )
     return {
         "status": "passed" if completed.returncode == 0 else "failed",
