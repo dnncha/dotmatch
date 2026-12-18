@@ -1,11 +1,19 @@
 import { ResearchHeader, ResearchFooter } from "../../research-shell";
-import { pageMetadata, sitePath, docsUrl, repoUrl } from "../../site-metadata";
+import { pageMetadata, sitePath, docsUrl, repoUrl, serializeJsonLd, webApplicationJsonLd } from "../../site-metadata";
 import { LibraryExplorer } from "./explorer";
 import { ScrollableCode } from "../../scrollable-code";
 import styles from "../../research.module.css";
-export const metadata = pageMetadata("Barcode & guide library collision checker | DotMatch", "Check duplicate target sequences and ambiguous one-base corrections in your browser. Exact Hamming radius-one audit; no sequence uploads or installation.", "tools/library-safety");
+const pageDescription = "Check duplicate target sequences and ambiguous one-base corrections in your browser. Exact Hamming radius-one audit; no sequence uploads or installation.";
+export const metadata = pageMetadata("Barcode & guide library collision checker | DotMatch", pageDescription, "tools/library-safety");
+const structuredData = webApplicationJsonLd({
+  path: "tools/library-safety",
+  breadcrumbName: "Library checker",
+  name: "Barcode & guide library collision checker",
+  description: pageDescription,
+  softwareHelp: `${docsUrl}barcode-panel-design.html`,
+});
 export default function LibrarySafety() {
-  return <><ResearchHeader /><main id="main-content" className={styles.shell}>
+  return <><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }} /><ResearchHeader /><main id="main-content" className={styles.shell}>
     <header className={styles.pageHeader}><p className={styles.breadcrumb}><a href={sitePath()}>DotMatch</a> / Library checker</p><h1 className={styles.title}>Can a one-base correction confuse your targets?</h1><p className={styles.lede}>Check for duplicate sequences, exact-read ambiguity, and overlapping single-substitution neighborhoods. Everything runs locally in your browser with no installation and no sequence uploads.</p><p className={styles.caption}>Checks assignment collisions under Hamming k=1; does not score CRISPR cutting off-targets, editing efficiency, or clinical safety.</p></header>
     <LibraryExplorer />
     <section className={styles.section}><h2>What is counted</h2><p>For every supplied sequence of length L, the checker enumerates the exact sequence and all 3L single-base substitutions. An observation is ambiguous when it lies within one substitution of more than one target ID. Shared observations are counted once, rather than once per conflicting pair.</p><div className={styles.grid}><article className={styles.card}><h3>1 base apart</h3><p>Under radius-one matching, even an exact read matches both targets as ambiguous. A best-distance policy breaks that tie in favor of the exact match.</p></article><article className={styles.card}><h3>2 bases apart</h3><p>Exact reads stay distinct, while intermediate one-substitution variants fall within one edit of both targets.</p></article><article className={styles.card}><h3>3 or more bases apart</h3><p>Radius-one Hamming neighborhoods are disjoint, so one-substitution errors cannot bridge between targets.</p></article></div><p className={styles.note}>A 20-base target has 60 possible single-substitution variants. The ambiguous fraction reflects library geometry under uniform substitutions rather than an empirical sequencing error rate.</p></section>

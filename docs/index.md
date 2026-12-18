@@ -6,6 +6,8 @@ DotMatch assigns a fixed window from each FASTQ read to a known table of short D
 
 DotMatch is the guide-counting engine for **CRISPRWorks Count**; see the [CRISPRWorks family overview](crisprworks.md) for component status and experimental gene-level inference tools.
 
+For an overview and browser-based tools, visit the [DotMatch website](https://dnncha.github.io/dotmatch/), including the [library collision checker](https://dnncha.github.io/dotmatch/tools/library-safety/), [assignment sensitivity explorer](https://dnncha.github.io/dotmatch/assignment-sensitivity/), and [CRISPR guide-counting overview](https://dnncha.github.io/dotmatch/crispr-guide-counting/).
+
 :::{admonition} Benchmark spotlight: faster one-mismatch counting with identical counts
 :class: tip
 
@@ -48,6 +50,9 @@ Before running on study data, verify your installation offline with `dotmatch de
 | Reproduce a public CRISPR example | [Public CRISPR guide-counting example](../examples/crispr_guides/README.md) |
 | Reproduce the multi-guide Perturb-seq case study | [GSE146194 direct-guide-capture report](benchmarks/perturb_seq_gse146194/README.md) |
 | Try the workflow without a local install | [Binder](https://mybinder.org/v2/gh/dnncha/dotmatch/main?labpath=demo.ipynb) or [Google Colab](https://colab.research.google.com/github/dnncha/dotmatch/blob/main/demo.ipynb) |
+| Check a library for Hamming collisions in your browser | [DotMatch library collision checker](https://dnncha.github.io/dotmatch/tools/library-safety/) |
+| Compare exact vs. one-mismatch assignment sensitivity | [Assignment sensitivity explorer](https://dnncha.github.io/dotmatch/assignment-sensitivity/) |
+| Explore the main DotMatch web overview | [DotMatch website](https://dnncha.github.io/dotmatch/) and [CRISPR guide counting](https://dnncha.github.io/dotmatch/crispr-guide-counting/) |
 | Compare existing count tables with DotMatch | [Count comparison](count-comparison.md) |
 | Compare guide-counting workflows | [Guide-counting workflow comparison](usability-comparison.md) |
 | Build a checked assay project | [AssaySpec workflows](assayspec.md) |
