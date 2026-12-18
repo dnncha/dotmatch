@@ -264,7 +264,6 @@ def main():
                 page.get_by_label("Search targets").fill("t19")
                 expect(table_status_2k).to_contain_text("page 1 of 3", timeout=2000)
                 next_btn = page.get_by_role("button", name="Next", exact=True)
-                prev_btn = page.get_by_role("button", name="Previous", exact=True)
                 next_btn.focus()
                 page.keyboard.press("Enter")
                 expect(table_status_2k).to_contain_text("page 2 of 3")
