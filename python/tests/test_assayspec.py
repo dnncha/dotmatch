@@ -1091,7 +1091,7 @@ def test_crispr_quickstart_rejects_non_fastq_gzip_inputs(tmp_path: Path) -> None
     )
 
     assert rc.returncode == 2
-    assert "do not look like FASTQ files" in rc.stderr
+    assert "does not look like a FASTQ file" in rc.stderr
 
 
 def test_crispr_quickstart_does_not_delete_existing_staging_path(tmp_path: Path) -> None:
@@ -1118,9 +1118,9 @@ def test_crispr_quickstart_does_not_delete_existing_staging_path(tmp_path: Path)
         ]
     )
 
-    assert rc.returncode == 2
-    assert "refusing to overwrite existing staging directory" in rc.stderr
+    assert rc.returncode == 0, rc.stderr
     assert sentinel.read_text(encoding="utf-8") == "preserve"
+    assert not list(tmp_path.glob(".quickstart.dotmatch-inputs-*"))
 
 
 def test_assay_new_refuses_non_empty_project_dir(tmp_path: Path) -> None:

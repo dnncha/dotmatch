@@ -216,3 +216,120 @@ def test_refuses_non_empty_output_directory(tmp_path: Path) -> None:
             target_length=8,
             out_dir=out_dir,
         )
+
+
+def test_triage_cli_writes_artifacts_and_prints_verdict(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from dotmatch import cli
+
+    targets = _write_targets(
+        tmp_path / "targets.tsv",
+        [
+            ("g1", "AAAAAAAA"),
+            ("g2", "CCCCCCCC"),
+            ("g3", "GGGGGGGG"),
+            ("g4", "TTTTTTTT"),
+        ],
+    )
+    reads = _write_fastq(
+        tmp_path / "reads.fastq",
+        ["NNAAAAAAAA", "NNCCCCCCCC", "NNGGGGGGGG", "NNTTTTTTTT"] * 5,
+    )
+    out_dir = tmp_path / "triage_cli_out"
+
+    rc = cli.main(
+        [
+            "triage",
+            "--targets",
+            str(targets),
+            "--reads",
+            str(reads),
+            "--target-start",
+            "2",
+            "--target-length",
+            "8",
+            "--out-dir",
+            str(out_dir),
+            "--sample-label",
+            "demo_sample",
+            "--offset-window",
+            "4",
+            "--sample-limit",
+            "100",
+        ]
+    )
+
+    assert rc == 0
+    stdout = capsys.readouterr().out
+    assert "Triage verdict: healthy" in stdout
+    assert str(out_dir / "triage_report.json") in stdout
+    assert str(out_dir / "sensitivity" / "report.html") in stdout
+    assert (out_dir / "triage_report.json").is_file()
+    assert (out_dir / "sensitivity" / "report.html").is_file()
+
+
+def test_triage_cli_json_flag_outputs_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from dotmatch import entrypoint
+
+    targets = _write_targets(
+        tmp_path / "targets.tsv",
+        [("g1", "ACGTTAGC"), ("g2", "TGCATCGA")],
+    )
+    reads = _write_fastq(
+        tmp_path / "reads.fastq",
+        ["NNNNNACGTTAGCAA", "NNNNNTGCATCGAAA"] * 5,
+    )
+    out_dir = tmp_path / "triage_cli_json"
+
+    rc = entrypoint.main(
+        [
+            "triage",
+            "--targets",
+            str(targets),
+            "--reads",
+            str(reads),
+            "--target-start",
+            "2",
+            "--target-length",
+            "8",
+            "--out-dir",
+            str(out_dir),
+            "--json",
+        ]
+    )
+
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["schema_version"] == "dotmatch.triage.v1"
+    assert payload["verdict"] == "likely_misconfigured"
+    assert any(f["code"] == "offset_shift_detected" for f in payload["findings"])
+    assert (out_dir / "triage_report.json").is_file()
+    assert (out_dir / "sensitivity" / "report.html").is_file()
+
+
+def test_triage_cli_refuses_non_empty_out_dir(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from dotmatch import cli
+
+    targets = _write_targets(tmp_path / "targets.tsv", [("g1", "AAAAAAAA")])
+    reads = _write_fastq(tmp_path / "reads.fastq", ["NNAAAAAAAA"])
+    out_dir = tmp_path / "non_empty"
+    out_dir.mkdir()
+    (out_dir / "keep.txt").write_text("existing", encoding="utf-8")
+
+    rc = cli.main(
+        [
+            "triage",
+            "--targets",
+            str(targets),
+            "--reads",
+            str(reads),
+            "--target-start",
+            "2",
+            "--target-length",
+            "8",
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+
+    assert rc == 2
+    assert "empty directory" in capsys.readouterr().err
