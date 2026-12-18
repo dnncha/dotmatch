@@ -98,8 +98,25 @@ def main():
                 ).wait_for()
                 assert (
                     "Complete: all 3 targets checked."
-                    in page.get_by_role("status").inner_text()
+                    in page.locator("form").get_by_role("status").inner_text()
                 )
+                file_input = page.locator("#library-file")
+                assert file_input.get_attribute("tabindex") == "-1"
+                assert file_input.get_attribute("aria-hidden") == "true"
+                assert file_input.get_attribute("aria-label") is None
+                table_status = page.locator('[aria-labelledby="result-title"]').get_by_role("status")
+                assert table_status.inner_text() == ""
+                page.get_by_label("Ambiguity filter").select_option("collision_free")
+                expect(table_status).to_contain_text("1–1 of 1 matching target")
+                reset_btn = page.get_by_role("button", name="Reset filters")
+                reset_btn.focus()
+                page.keyboard.press("Enter")
+                assert page.evaluate("document.activeElement?.type") == "search"
+                expect(table_status).to_contain_text("1–3 of 3 matching targets")
+                page.get_by_label("Search targets").fill("no_such_target")
+                expect(table_status).to_contain_text("0 matching targets", timeout=2000)
+                reset_btn.click()
+                expect(table_status).to_contain_text("1–3 of 3 matching targets")
                 with page.expect_download() as event:
                     page.get_by_role("button", name="Save complete JSON report").click()
                 report = json.loads(Path(event.value.path()).read_text())
@@ -121,6 +138,7 @@ def main():
                     page.get_by_label("Target sequences", exact=True).input_value()
                     == ""
                 )
+                assert page.evaluate("document.activeElement?.id") == "library-input"
                 page.remove_listener("request", record_request)
                 assert (
                     requests == []
@@ -239,6 +257,21 @@ def main():
                 assert len(status_updates) <= 10, f"Too many live-region updates: {len(status_updates)}"
                 assert any("Checking the complete input" in u for u in status_updates), status_updates
                 assert any("Complete: all 2,000 targets checked." in u for u in status_updates), status_updates
+                table_status_2k = page.locator('[aria-labelledby="result-title"]').get_by_role("status")
+                page.get_by_label("Search targets").fill("t19")
+                expect(table_status_2k).to_contain_text("page 1 of 3", timeout=2000)
+                next_btn = page.get_by_role("button", name="Next", exact=True)
+                next_btn.focus()
+                page.keyboard.press("Enter")
+                expect(table_status_2k).to_contain_text("page 2 of 3")
+                page.keyboard.press("Enter")
+                expect(table_status_2k).to_contain_text("page 3 of 3")
+                assert page.evaluate("document.activeElement?.textContent") == "Previous"
+                page.keyboard.press("Enter")
+                expect(table_status_2k).to_contain_text("page 2 of 3")
+                page.keyboard.press("Enter")
+                expect(table_status_2k).to_contain_text("page 1 of 3")
+                assert page.evaluate("document.activeElement?.textContent") == "Next"
                 # Exercise the actual public entry -> native report -> local
                 # evidence route, not merely a screenshot of a fixture table.
                 page.set_viewport_size({"width": 1440, "height": 1000})

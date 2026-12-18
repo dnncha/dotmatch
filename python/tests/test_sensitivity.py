@@ -337,3 +337,29 @@ def test_cli_routes_without_native_delegation(tmp_path, capsys):
         == 0
     )
     assert json.loads(capsys.readouterr().out)["completion"] == "complete"
+
+
+def test_static_report_uses_human_readable_policy_labels():
+    from dotmatch.sensitivity import _report
+
+    summary = {
+        "sample_label": "synthetic",
+        "read_count": 9,
+        "target_count": 5,
+        "changed_reads": 5,
+        "outcomes": {
+            "exact": {"unique": 3, "ambiguous": 1, "none": 4, "invalid": 1},
+            "radius_k1": {"unique": 3, "ambiguous": 4, "none": 1, "invalid": 1},
+            "best_k1": {"unique": 5, "ambiguous": 2, "none": 1, "invalid": 1},
+        },
+    }
+    html_text = _report(summary, [])
+    assert "<tr><th>Exact</th>" in html_text
+    assert "<tr><th>Radius k=1</th>" in html_text
+    assert "<tr><th>Best k=1</th>" in html_text
+    assert "<tr><th>radius_k1</th>" not in html_text
+    assert "<tr><th>best_k1</th>" not in html_text
+    assert '<a href="exact.counts.tsv">Exact</a>' in html_text
+    assert '<a href="radius_k1.counts.tsv">Radius k=1</a>' in html_text
+    assert '<a href="best_k1.counts.tsv">Best k=1</a>' in html_text
+

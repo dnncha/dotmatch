@@ -301,6 +301,18 @@ def test_compare_counts_alias_uses_existing_implementation(monkeypatch):
     assert calls == [["--help"]]
 
 
+def test_demo_output_uses_approve_guidance_and_us_spelling(tmp_path, capsys):
+    output = tmp_path / "demo"
+    assert first_run.demo_main(["--out-dir", str(output)]) == 0
+    stdout = capsys.readouterr().out
+    html_text = (output / "index.html").read_text(encoding="utf-8")
+    assert "software behavior" in stdout
+    assert "behaviour" not in stdout
+    assert "software behavior" in html_text
+    assert "behaviour" not in html_text
+    assert "dotmatch assay approve crispr-screen/assay.toml" in html_text
+
+
 def test_unified_help_parity_and_section_order(capsys):
     env = {**os.environ, "PYTHONPATH": str(ROOT / "python")}
     mod_help = subprocess.run([sys.executable, "-m", "dotmatch", "--help"], env=env, capture_output=True, text=True)

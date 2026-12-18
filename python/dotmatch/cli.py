@@ -283,10 +283,19 @@ def _write_assignment_row(
     fh.write("\n")
 
 
+def _reverse_complement(sequence: str) -> str:
+    return "".join(
+        {"A": "T", "C": "G", "G": "C", "T": "A", "a": "T", "c": "G", "g": "C", "t": "A"}.get(base, "N")
+        for base in reversed(sequence)
+    )
+
+
 def command_count(args: argparse.Namespace) -> int:
     _validate_window_args(args)
     targets = _read_targets(args.targets)
-    matcher = Matcher([t.seq for t in targets])
+    reverse_complement = bool(getattr(args, "reverse_complement", False))
+    search_seqs = [_reverse_complement(t.seq) for t in targets] if reverse_complement else [t.seq for t in targets]
+    matcher = Matcher(search_seqs)
     counts = {
         "exact": [0] * len(targets),
         "substitution": [0] * len(targets),
@@ -304,6 +313,7 @@ def command_count(args: argparse.Namespace) -> int:
         "invalid": 0,
         "k": args.k,
         "ambiguity_policy": args.ambiguity_policy,
+        "reverse_complement": reverse_complement,
         "target_start": args.target_start,
         "target_length": args.target_length,
         "n_targets": len(targets),
@@ -357,10 +367,10 @@ def command_count(args: argparse.Namespace) -> int:
                         if qual is None:
                             result = MatchResult(-1, -1, -1, 0, MATCH_INVALID)
                         else:
-                            same_length = [i for i, target in enumerate(targets) if len(target.seq) == len(obs)]
+                            same_length = [i for i, seq in enumerate(search_seqs) if len(seq) == len(obs)]
                             posterior = assign_posterior(
                                 obs,
-                                [targets[i].seq for i in same_length],
+                                [search_seqs[i] for i in same_length],
                                 qual,
                                 min_posterior=args.posterior_min,
                             )
@@ -380,8 +390,7 @@ def command_count(args: argparse.Namespace) -> int:
                                 summary["posterior_filtered"] += 1
                                 handled = True
                     if not handled and result.status == MATCH_UNIQUE:
-                        target = targets[result.target_index]
-                        correction = _edit_kind(obs, target.seq, result.best_distance)
+                        correction = _edit_kind(obs, search_seqs[result.target_index], result.best_distance)
                         counts[correction][result.target_index] += 1
                         summary["assigned_unique"] += 1
                         if result.best_distance == 0:
@@ -523,7 +532,9 @@ def command_audit_targets(args: argparse.Namespace) -> int:
 def command_validate(args: argparse.Namespace) -> int:
     _validate_window_args(args)
     targets = _read_targets(args.targets)
-    matcher = Matcher([t.seq for t in targets])
+    reverse_complement = bool(getattr(args, "reverse_complement", False))
+    search_seqs = [_reverse_complement(t.seq) for t in targets] if reverse_complement else [t.seq for t in targets]
+    matcher = Matcher(search_seqs)
     checked = 0
     mismatches = 0
     try:
@@ -538,7 +549,7 @@ def command_validate(args: argparse.Namespace) -> int:
             if not observed:
                 continue
             indexed = matcher.assign(observed, k=args.k)
-            oracle = assign(observed, [t.seq for t in targets], k=args.k)
+            oracle = assign(observed, search_seqs, k=args.k)
             for obs, fast, slow in zip(observed, indexed, oracle):
                 checked += 1
                 if fast != slow:
@@ -557,6 +568,7 @@ def command_validate(args: argparse.Namespace) -> int:
         "checked_reads": checked,
         "mismatches": mismatches,
         "k": args.k,
+        "reverse_complement": reverse_complement,
         "target_start": args.target_start,
         "target_length": args.target_length,
     }
@@ -780,6 +792,7 @@ def command_barcode_namespace(argv: Sequence[str]) -> int:
     count.add_argument("--barcode-length", type=int, required=True)
     count.add_argument("--k", type=int, default=0)
     count.add_argument("--metric", choices=["hamming", "levenshtein"], default="hamming")
+    count.add_argument("--reverse-complement", action="store_true")
     count.add_argument("--ambiguity-policy", choices=["radius", "best"], default="radius")
     count.add_argument("--max-correction-qual", type=int)
     count.add_argument("--out", required=True)
@@ -1177,6 +1190,8 @@ def _barcode_count(args: argparse.Namespace) -> int:
         "--format",
         args.format,
     ]
+    if getattr(args, "reverse_complement", False):
+        argv.append("--reverse-complement")
     if args.max_correction_qual is not None:
         argv.extend(["--max-correction-qual", str(args.max_correction_qual)])
     if args.summary:
@@ -2191,6 +2206,11 @@ def build_parser() -> argparse.ArgumentParser:
     count.add_argument("--target-start", type=int, default=0)
     count.add_argument("--target-length", type=int, required=True)
     count.add_argument("--k", type=int, default=1)
+    count.add_argument(
+        "--reverse-complement",
+        action="store_true",
+        help="reverse-complement target sequences in memory before matching",
+    )
     count.add_argument("--ambiguity-policy", choices=["radius", "best"], default="radius")
     count.add_argument("--out", required=True, help="counts TSV output")
     count.add_argument("--assignments", help="optional per-read assignments TSV")
@@ -2216,6 +2236,11 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--target-start", type=int, default=0)
     validate.add_argument("--target-length", type=int, required=True)
     validate.add_argument("--k", type=int, default=1)
+    validate.add_argument(
+        "--reverse-complement",
+        action="store_true",
+        help="reverse-complement target sequences in memory before matching",
+    )
     validate.add_argument("--sample", type=int, default=100000)
     validate.add_argument("--batch-size", type=int, default=4096)
     validate.add_argument("--show-mismatches", action="store_true")

@@ -2885,7 +2885,6 @@ for prefix in ("mt_single", "mt_skew4", "mt_skew2"):
                 raise SystemExit(f"QC summary mismatch for {prefix}_{metric} t={t}:\n{cur}\n!=\n{base}")
 PY
 
-# Native flanking-anchor extraction tests
 "$DOTMATCH_BIN" count --help > "$TMPDIR/count_help.txt"
 "$DOTMATCH_BIN" crispr-count --help > "$TMPDIR/crispr_count_help.txt"
 for help_file in "$TMPDIR/count_help.txt" "$TMPDIR/crispr_count_help.txt"; do
@@ -3093,12 +3092,88 @@ if "$DOTMATCH_BIN" count \
   exit 1
 fi
 
+cat > "$TMPDIR/rc_guides.tsv" <<'RCGUIDES'
+guide_id	sequence	gene
+g0	AACCGGTA	GENE0
+g1	CCGTAAGC	GENE1
+g2	GGTACCAT	GENE2
+RCGUIDES
+
+cat > "$TMPDIR/rc_reads.fastq" <<'RCFASTQ'
+@r_g0_exact
+TTACCGGTTGGG
++
+IIIIIIIIIIII
+@r_g1_sub_hiq
+TGCTAACGGGGG
++
+IIIIIIIIIIII
+@r_g1_sub_loq
+TGCTAACGGGGG
++
+IIII!IIIIIII
+@r_g2_fwd_unmatched
+TGGTACCATGGG
++
+IIIIIIIIIIII
+RCFASTQ
+gzip -c "$TMPDIR/rc_reads.fastq" > "$TMPDIR/rc_reads.fastq.gz"
+
+"$DOTMATCH_BIN" count \
+  --targets "$TMPDIR/rc_guides.tsv" \
+  --reads "$TMPDIR/rc_reads.fastq.gz" \
+  --sample-label s1 \
+  --target-start 1 \
+  --target-length 8 \
+  --k 1 \
+  --metric hamming \
+  --reverse-complement \
+  --max-correction-qual 20 \
+  --out "$TMPDIR/rc_counts.tsv" \
+  --assignments "$TMPDIR/rc_assignments.tsv" \
+  --summary "$TMPDIR/rc_summary.json"
+
+cat > "$TMPDIR/rc_samples.tsv" <<RCSAMPLES
+sample_id	fastq
+s1	$TMPDIR/rc_reads.fastq.gz
+RCSAMPLES
+
+"$DOTMATCH_BIN" crispr-count \
+  --library "$TMPDIR/rc_guides.tsv" \
+  --samples "$TMPDIR/rc_samples.tsv" \
+  --guide-start 1 \
+  --guide-length 8 \
+  --k 1 \
+  --metric hamming \
+  --reverse-complement \
+  --out "$TMPDIR/rc_crispr.mageck.tsv" \
+  --summary "$TMPDIR/rc_crispr_summary.json"
+
+"$DOTMATCH_BIN" validate \
+  --targets "$TMPDIR/rc_guides.tsv" \
+  --reads "$TMPDIR/rc_reads.fastq.gz" \
+  --target-start 1 \
+  --target-length 8 \
+  --k 1 \
+  --metric hamming \
+  --reverse-complement \
+  --oracle scan > "$TMPDIR/rc_validate.json"
+
+"$DOTMATCH_BIN" inspect-unmatched \
+  --targets "$TMPDIR/rc_guides.tsv" \
+  --reads "$TMPDIR/rc_reads.fastq.gz" \
+  --target-start 1 \
+  --target-length 8 \
+  --k 1 \
+  --reverse-complement \
+  --top 10 \
+  --out "$TMPDIR/rc_unmatched.tsv"
+
 python3 - "$TMPDIR" <<'PY'
 import csv, json, pathlib, sys
 
 tmp = pathlib.Path(sys.argv[1])
 
-# Verify upstream-only results
 for metric in ("hamming", "levenshtein"):
     s1 = json.loads((tmp / f"anchor_up_{metric}_t1.json").read_text(encoding="utf-8"))
     s4 = json.loads((tmp / f"anchor_up_{metric}_t4.json").read_text(encoding="utf-8"))
@@ -3121,7 +3196,6 @@ for metric in ("hamming", "levenshtein"):
     assert rows[0]["invalid_reads"] == "3"
     assert rows[0]["anchor_miss_reads"] == "3"
 
-# Verify downstream-only levenshtein + indel-window 1
 ds_sum = json.loads((tmp / "anchor_ds_lev.json").read_text(encoding="utf-8"))
 assert ds_sum["downstream_anchor"] == "GTTTTAGAGCTA"
 assert ds_sum["samples"][0]["assigned_unique"] == 3
@@ -3130,7 +3204,6 @@ assert ds_sum["samples"][0]["assigned_corrected"] == 1
 assert ds_sum["samples"][0]["invalid"] == 1
 assert ds_sum["samples"][0]["anchor_miss_reads"] == 1
 
-# Verify paired hamming (19bp del1 rejected by fixed length -> 2 unique, 3 anchor misses)
 ph = json.loads((tmp / "anchor_pair_ham.json").read_text(encoding="utf-8"))
 assert ph["upstream_anchor"] == "CACCG"
 assert ph["downstream_anchor"] == "GTTTTAGAGCTA"
@@ -3141,7 +3214,6 @@ assert ph["samples"][0]["anchor_miss_reads"] == 3
 assign_text = (tmp / "anchor_pair_ham.assign.tsv").read_text(encoding="utf-8")
 assert "\tanchor_miss\n" in assign_text
 
-# Verify paired levenshtein + indel-window 1 (19bp del1 rescued -> 3 unique, 2 anchor misses)
 pl = json.loads((tmp / "anchor_pair_lev.json").read_text(encoding="utf-8"))
 assert pl["samples"][0]["assigned_unique"] == 3
 assert pl["samples"][0]["assigned_exact"] == 2
@@ -3149,12 +3221,56 @@ assert pl["samples"][0]["assigned_corrected"] == 1
 assert pl["samples"][0]["invalid"] == 2
 assert pl["samples"][0]["anchor_miss_reads"] == 2
 
-# Verify Metal fallback summary
 mf = json.loads((tmp / "anchor_metal_fb.json").read_text(encoding="utf-8"))
 assert mf["backend_requested"] == "gpu-metal-experimental"
 assert mf["backend_effective"] == "cpu"
 assert mf["samples"][0]["assigned_unique"] == 3
 assert mf["samples"][0]["anchor_miss_reads"] == 3
+
+summary = json.loads((tmp / "rc_summary.json").read_text(encoding="utf-8"))
+assert summary["reverse_complement"] is True, summary
+assert summary["samples"][0]["assigned_exact"] == 1, summary
+assert summary["samples"][0]["assigned_corrected"] == 1, summary
+assert summary["samples"][0]["unmatched"] == 2, summary
+
+with (tmp / "rc_counts.tsv").open("r", encoding="utf-8") as fh:
+    rows = {r["target_id"]: r for r in csv.DictReader(fh, delimiter="\t")}
+assert rows["g0"]["target_seq"] == "AACCGGTA", rows["g0"]
+assert rows["g0"]["s1_count_exact"] == "1", rows["g0"]
+assert rows["g1"]["target_seq"] == "CCGTAAGC", rows["g1"]
+assert rows["g1"]["s1_count_corrected_substitution"] == "1", rows["g1"]
+assert rows["g2"]["target_seq"] == "GGTACCAT", rows["g2"]
+assert rows["g2"]["s1_count_total"] == "0", rows["g2"]
+
+with (tmp / "rc_assignments.tsv").open("r", encoding="utf-8") as fh:
+    arows = {r["read_id"]: r for r in csv.DictReader(fh, delimiter="\t")}
+assert arows["r_g0_exact"]["target_id"] == "g0"
+assert arows["r_g0_exact"]["target_seq"] == "AACCGGTA"
+assert arows["r_g1_sub_hiq"]["status"] == "none"
+assert arows["r_g1_sub_hiq"]["correction"] == "quality_rejected"
+assert arows["r_g1_sub_loq"]["target_id"] == "g1"
+assert arows["r_g1_sub_loq"]["target_seq"] == "CCGTAAGC"
+assert arows["r_g1_sub_loq"]["correction"] == "substitution"
+
+crispr_summary = json.loads((tmp / "rc_crispr_summary.json").read_text(encoding="utf-8"))
+assert crispr_summary["reverse_complement"] is True
+with (tmp / "rc_crispr.mageck.tsv").open("r", encoding="utf-8") as fh:
+    mrows = {r["sgRNA"]: r for r in csv.DictReader(fh, delimiter="\t")}
+assert mrows["g0"]["s1"] == "1"
+assert mrows["g1"]["s1"] == "2"
+assert mrows["g2"]["s1"] == "0"
+
+val = json.loads((tmp / "rc_validate.json").read_text(encoding="utf-8"))
+assert val["reverse_complement"] is True
+assert val["mismatches"] == 0
+assert val["checked_reads"] == 4
+
+with (tmp / "rc_unmatched.tsv").open("r", encoding="utf-8") as fh:
+    urows = list(csv.DictReader(fh, delimiter="\t"))
+assert len(urows) == 1, urows
+assert urows[0]["sequence"] == "GGTACCAT", urows[0]
+assert urows[0]["possible_reason"] == "reverse_complement_candidate", urows[0]
+assert urows[0]["revcomp_nearest_target"] == "g2", urows[0]
 PY
 
 

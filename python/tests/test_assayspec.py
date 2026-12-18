@@ -2186,7 +2186,6 @@ fail_on_unsafe_targets = false
     assert "--anchor-max-mismatches" in run_step.argv
     assert all(step.name != "validate" for step in plan.steps)
 
-    # Reject anchor + auto_offset conflict
     bad_conflict = tmp_path / "bad_conflict.toml"
     bad_conflict.write_text(
         spec.read_text(encoding="utf-8").replace('metric = "hamming"', 'metric = "hamming"\nauto_offset = 2'),
@@ -2195,7 +2194,6 @@ fail_on_unsafe_targets = false
     with pytest.raises(AssaySpecError, match="auto_offset"):
         load_assay_spec(bad_conflict)
 
-    # Reject anchor_search_end < anchor_search_start
     bad_range = tmp_path / "bad_range.toml"
     bad_range.write_text(
         spec.read_text(encoding="utf-8").replace("anchor_search_end = 25", "anchor_search_end = 5"),
@@ -2204,7 +2202,6 @@ fail_on_unsafe_targets = false
     with pytest.raises(AssaySpecError, match="anchor_search_end"):
         load_assay_spec(bad_range)
 
-    # Reject invalid anchor bases
     bad_bases = tmp_path / "bad_bases.toml"
     bad_bases.write_text(
         spec.read_text(encoding="utf-8").replace('upstream_anchor = "CACCG"', 'upstream_anchor = "CACNG"'),
@@ -2213,7 +2210,6 @@ fail_on_unsafe_targets = false
     with pytest.raises(AssaySpecError, match="A, C, G, or T"):
         load_assay_spec(bad_bases)
 
-    # Reject anchor options without anchor sequence
     bad_orphan = tmp_path / "bad_orphan.toml"
     bad_orphan.write_text(
         f"""
@@ -2334,6 +2330,34 @@ fail_on_unsafe_targets = false
     assert "downstream `GTTTTAGAGCTA`" in methods_text
     assert "search range `10..25`" in methods_text
     assert "max mismatches `1`" in methods_text
+
+
+def test_draft_scaffold_readme_and_run_script_recommend_assay_approve(tmp_path: Path) -> None:
+    from dotmatch.assayspec import scaffold_assay_project
+
+    targets = _write_inference_targets(tmp_path)
+    reads_dir = tmp_path / "fastqs"
+    reads_dir.mkdir()
+    _write_inference_reads(reads_dir, prefix="NN", good=True).rename(reads_dir / "sample_a.fastq")
+    project = tmp_path / "screen"
+
+    scaffold_assay_project(
+        template="crispr",
+        project_dir=project,
+        reads_dir=reads_dir,
+        targets=targets,
+        force_draft=True,
+    )
+    readme = (project / "README.md").read_text(encoding="utf-8")
+    run_script = (project / "run.sh").read_text(encoding="utf-8")
+
+    assert "because inference confidence was low" not in readme
+    assert "dotmatch assay approve assay.toml" in readme
+    assert 'set `status = "ready"`' not in readme
+    assert "Draft assay.toml" in run_script
+    assert "assay_out/assay_fixes.tsv" in run_script
+    assert "dotmatch assay approve assay.toml" in run_script
+    assert 'Set status = \\"ready\\"' not in run_script
 
 
 def test_reliability_report_uses_shared_shell_metadata_headers_and_severity_pills(tmp_path: Path) -> None:

@@ -1248,6 +1248,39 @@ def test_ambiguity_flags_cover_non_acgt_neighbours_and_every_k2_pair():
     assert list(_near_target_pairs(targets("ACGN", "ACGR"), 1)) == [(0, 1, 1)]
 
 
+def test_crispr_namespace_help_and_approve_forwarding(monkeypatch):
+    from dotmatch import cli
+
+    help_rc = subprocess.run(
+        [sys.executable, "-m", "dotmatch.cli", "crispr", "--help"],
+        check=False,
+        env=LEGACY_ENV,
+        text=True,
+        capture_output=True,
+    )
+    assert help_rc.returncode == 0, help_rc.stderr
+    assert "approve" in help_rc.stdout
+    assert "--link-reads" in help_rc.stdout
+
+    qs_help_rc = subprocess.run(
+        [sys.executable, "-m", "dotmatch.cli", "crispr", "quickstart", "--help"],
+        check=False,
+        env=LEGACY_ENV,
+        text=True,
+        capture_output=True,
+    )
+    assert qs_help_rc.returncode == 0, qs_help_rc.stderr
+    assert "--link-reads" in qs_help_rc.stdout
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(cli, "command_assay", lambda argv: calls.append(list(argv)) or 0)
+    assert cli.command_crispr_namespace(["approve", "proj/assay.toml", "--show", "--force"]) == 0
+    assert calls == [["approve", "proj/assay.toml", "--show", "--force"]]
+    calls.clear()
+    assert cli.command_crispr_namespace(["approve", "proj/assay.toml", "--start"]) == 0
+    assert calls == [["approve", "proj/assay.toml", "--start"]]
+
+
 def test_crispr_qc_and_barcode_html_reports_use_shared_shell_and_scroll(tmp_path):
     from dotmatch._html_report import STATIC_REPORT_CSP
     from dotmatch.cli import _write_barcode_autopsy_reports, _write_crispr_qc_html
@@ -1314,4 +1347,137 @@ def test_crispr_qc_and_barcode_html_reports_use_shared_shell_and_scroll(tmp_path
     assert '<meta name="viewport" content="width=device-width,initial-scale=1">' in barcode_html
     assert f'<meta http-equiv="Content-Security-Policy" content="{STATIC_REPORT_CSP}">' in barcode_html
     assert "Barcode Troubleshooting Report" in barcode_html
+
+
+def test_python_fallback_count_and_validate_reverse_complement(tmp_path):
+    targets = tmp_path / "targets.tsv"
+    targets.write_text("target_id\ttarget_seq\tgene\nt0\tAACCGGTA\tG0\nt1\tCCGTAAGC\tG1\n", encoding="utf-8")
+    reads = tmp_path / "reads.fastq"
+    reads.write_text(
+        "@r0\nTTACCGGTTGGG\n+\nIIIIIIIIIIII\n"
+        "@r1\nTGCTAACGGGGG\n+\nIIIIIIIIIIII\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "counts.tsv"
+    assignments = tmp_path / "assignments.tsv"
+    summary_path = tmp_path / "summary.json"
+
+    rc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "dotmatch.cli",
+            "count",
+            "--targets",
+            str(targets),
+            "--reads",
+            str(reads),
+            "--target-start",
+            "1",
+            "--target-length",
+            "8",
+            "--k",
+            "1",
+            "--reverse-complement",
+            "--out",
+            str(out),
+            "--assignments",
+            str(assignments),
+            "--summary",
+            str(summary_path),
+        ],
+        check=False,
+        env=LEGACY_ENV,
+        text=True,
+        capture_output=True,
+    )
+    assert rc.returncode == 0, rc.stderr
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert summary["reverse_complement"] is True
+    assert summary["assigned_exact"] == 1
+    assert summary["assigned_corrected"] == 1
+    count_lines = out.read_text(encoding="utf-8").splitlines()
+    assert count_lines[1].startswith("t0\tAACCGGTA\tG0\t1\t0\t0\t0\t0\t1\t")
+    assert count_lines[2].startswith("t1\tCCGTAAGC\tG1\t0\t1\t0\t0\t0\t1\t")
+    assign_lines = assignments.read_text(encoding="utf-8").splitlines()
+    assert "\tt0\tAACCGGTA\t0\tunique\t" in assign_lines[1]
+    assert "\tt1\tCCGTAAGC\t1\tunique\t" in assign_lines[2]
+
+    val_rc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "dotmatch.cli",
+            "validate",
+            "--targets",
+            str(targets),
+            "--reads",
+            str(reads),
+            "--target-start",
+            "1",
+            "--target-length",
+            "8",
+            "--k",
+            "1",
+            "--reverse-complement",
+        ],
+        check=False,
+        env=LEGACY_ENV,
+        text=True,
+        capture_output=True,
+    )
+    assert val_rc.returncode == 0, val_rc.stderr
+    val_summary = json.loads(val_rc.stdout)
+    assert val_summary["reverse_complement"] is True
+    assert val_summary["mismatches"] == 0
+    assert val_summary["checked_reads"] == 2
+
+
+def test_barcode_count_forwards_reverse_complement_to_native_cli(tmp_path):
+    barcodes = tmp_path / "barcodes.tsv"
+    barcodes.write_text("b0\tAACCGGTA\n", encoding="utf-8")
+    reads = tmp_path / "reads.fastq"
+    reads.write_text("@r0\nTTACCGGTTGGG\n+\nIIIIIIIIIIII\n", encoding="utf-8")
+    out = tmp_path / "counts.tsv"
+    args_log = tmp_path / "native_args.log"
+    fake_native = tmp_path / "fake_dotmatch"
+    fake_native.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{args_log}"\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    fake_native.chmod(0o755)
+    env = dict(LEGACY_ENV)
+    env["DOTMATCH_NATIVE_CLI"] = str(fake_native)
+
+    rc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "dotmatch.cli",
+            "barcode",
+            "count",
+            "--barcodes",
+            str(barcodes),
+            "--reads",
+            str(reads),
+            "--barcode-start",
+            "1",
+            "--barcode-length",
+            "8",
+            "--k",
+            "1",
+            "--reverse-complement",
+            "--out",
+            str(out),
+        ],
+        check=False,
+        env=env,
+        text=True,
+        capture_output=True,
+    )
+    assert rc.returncode == 0, rc.stderr
+    logged = args_log.read_text(encoding="utf-8")
+    assert "--reverse-complement" in logged
 
