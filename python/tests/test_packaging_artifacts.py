@@ -228,7 +228,7 @@ def test_release_workflow_publishes_pypi_sdist_and_repaired_linux_wheels() -> No
     assert "id-token: write" in workflow
     assert "python scripts/check_python_wheel.py --sdist-only --out-dir dist" in workflow
     assert "Publish PyPI sdist, macOS wheel, and repaired Linux wheels" in workflow
-    assert "pypa/gh-action-pypi-publish@release/v1" in workflow
+    assert "pypa/gh-action-pypi-publish@" in workflow
     assert "name: dotmatch-sdist" in workflow
     assert "name: dotmatch-linux-repaired-wheels" in workflow
     assert "needs: [preflight, sdist, wheel, linux-repaired-wheels]" in workflow

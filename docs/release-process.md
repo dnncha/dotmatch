@@ -75,12 +75,18 @@ The workflow builds:
 - macOS wheel;
 - source distribution;
 - repaired manylinux/musllinux Linux wheels for `x86_64` and `aarch64` for PyPI;
-- GHCR container image index for `linux/amd64` and `linux/arm64`;
-- `SHA256SUMS.txt`;
+- GHCR container image index for `linux/amd64` and `linux/arm64` with GitHub build provenance attestation;
+- `SHA256SUMS.txt` and GitHub build provenance attestations for all wheels and source archives;
 - PyPI publication through trusted publishing for the sdist, macOS wheel, and repaired Linux wheels;
 - a draft GitHub release with generated notes.
 
-Keep the GitHub release as a draft until the release notes, artifacts, checksums, `CITATION.cff`, and `codemeta.json` have been checked.
+Keep the GitHub release as a draft until the release notes, artifacts, checksums, build provenance attestations, `CITATION.cff`, and `codemeta.json` have been checked. The `finalize` job runs `gh attestation verify` against downloaded wheels, source archives, and the published GHCR manifest digest alongside `SHA256SUMS.txt` verification before publishing the release:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+gh attestation verify dotmatch-<version>.tar.gz --repo dnncha/dotmatch
+gh attestation verify oci://ghcr.io/dnncha/dotmatch@<digest> --repo dnncha/dotmatch
+```
 
 ## Release Notes
 
