@@ -100,12 +100,10 @@ def main():
                     "Complete: all 3 targets checked."
                     in page.locator("form").get_by_role("status").inner_text()
                 )
-                # Verify hidden file input is skipped in keyboard tab order and disabled while busy.
                 file_input = page.locator("#library-file")
                 assert file_input.get_attribute("tabindex") == "-1"
                 assert file_input.get_attribute("aria-hidden") == "true"
                 assert file_input.get_attribute("aria-label") is None
-                # Verify table live status updates immediately on filter/reset and debounces search.
                 table_status = page.locator('[aria-labelledby="result-title"]').get_by_role("status")
                 assert table_status.inner_text() == ""
                 page.get_by_label("Ambiguity filter").select_option("collision_free")
@@ -259,7 +257,6 @@ def main():
                 assert len(status_updates) <= 10, f"Too many live-region updates: {len(status_updates)}"
                 assert any("Checking the complete input" in u for u in status_updates), status_updates
                 assert any("Complete: all 2,000 targets checked." in u for u in status_updates), status_updates
-                # Verify pagination focus transfer on a 2-page slice and table live status.
                 table_status_2k = page.locator('[aria-labelledby="result-title"]').get_by_role("status")
                 page.get_by_label("Search targets").fill("t19")
                 expect(table_status_2k).to_contain_text("page 1 of 3", timeout=2000)
