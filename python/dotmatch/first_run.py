@@ -175,8 +175,10 @@ The native engine ran locally and its count tables and read outcomes matched the
   --library guides.csv \\
   --fastq 'fastqs/*_R1*.fastq.gz' \\
   --link-reads --out crispr-screen/</pre>
-<p>Replace the paths with your files. Linked reads stay in place and must remain available and unchanged. Review the proposed window, orientation, samples and library before changing the project from draft to ready.</p>
-<pre>dotmatch assay start crispr-screen/assay.toml
+<p>Replace the paths with your files. Linked reads stay in place and must remain available and unchanged. Review the proposed window, orientation, samples and library, then approve and start the project:</p>
+<pre>dotmatch assay approve crispr-screen/assay.toml
+# Or approve and start counting in one step:
+dotmatch assay approve crispr-screen/assay.toml --start
 # After reviewing a completed run:
 dotmatch assay handoff crispr-screen/assay.toml</pre>
 <p>Keep your existing pipeline while evaluating. Compare its raw counts with the completed DotMatch output:</p>
