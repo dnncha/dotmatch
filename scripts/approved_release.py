@@ -160,6 +160,29 @@ def checksum_manifest(directory):
     return expected
 
 
+def verify_attestations(assets, expected, ghcr_digest):
+    artifact_names = sorted(name for name in expected if name.endswith(('.whl', '.tar.gz')))
+    require(bool(artifact_names), 'No release artifacts to verify attestations for')
+    require(bool(ghcr_digest) and str(ghcr_digest).startswith('sha256:'), 'Missing GHCR manifest digest for attestation verification')
+    for name in artifact_names:
+        artifact_path = assets / name
+        require(artifact_path.is_file(), f'Release artifact missing for attestation verification: {name}')
+        try:
+            command('gh', 'attestation', 'verify', str(artifact_path), '--repo', REPOSITORY)
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f'Build provenance attestation verification failed for {name}') from exc
+    oci_ref = f'oci://ghcr.io/{REPOSITORY}@{ghcr_digest}'
+    try:
+        command('gh', 'attestation', 'verify', oci_ref, '--repo', REPOSITORY)
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f'Build provenance attestation verification failed for {oci_ref}') from exc
+    return {
+        'verified': True,
+        'artifacts': artifact_names,
+        'ghcr_digest': ghcr_digest,
+    }
+
+
 def verify_publication():
     version, tag, sha, record = context()
     require(os.environ.get('GITHUB_REF') == 'refs/tags/' + tag, 'Artifact publication must run on the approved tag')
@@ -218,6 +241,7 @@ def verify_publication():
     digest = 'sha256:' + hashlib.sha256(raw).hexdigest()
     header_digest = next((value for key, value in headers.items() if key.lower() == 'docker-content-digest'), None)
     require(header_digest == digest, 'GHCR manifest digest differs from response bytes')
+    attestations = verify_attestations(assets, expected, digest)
     date = datetime.now(timezone.utc).date().isoformat()
     run_url = f'https://github.com/{REPOSITORY}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
     record.update(status='partially_verified', release_commit=sha, tag_object=ref['sha'], github_release_url=f'https://github.com/{REPOSITORY}/releases/tag/{tag}', release_workflow_url=run_url)
@@ -235,10 +259,10 @@ def verify_publication():
     record['blockers'] = [item['blocker'] for item in record['channels'] if item['status'] != 'verified']
     record['next_action'] = 'Verify the matching Bioconda/AssayCode build, generated BioContainers images and newly minted version-specific Zenodo archive independently.'
     (verification / 'distribution-release.json').write_text(json.dumps(record, indent=2) + '\n')
-    (verification / 'verification.json').write_text(json.dumps({'version': version, 'commit': sha, 'tag': tag, 'pypi_files': len(published), 'artifact_hashes_verified': True, 'clean_public_install': True, 'evaluation_packet_template': True, 'sensitivity_fixture': {'reads': 9, 'changed_reads': 5, 'unique_counts': [3, 3, 5]}, 'ghcr_manifest_digest': digest, 'ghcr_platforms': ['linux/amd64', 'linux/arm64'], 'workflow': run_url}, indent=2) + '\n')
+    (verification / 'verification.json').write_text(json.dumps({'version': version, 'commit': sha, 'tag': tag, 'pypi_files': len(published), 'artifact_hashes_verified': True, 'attestations_verified': True, 'attestations': attestations, 'clean_public_install': True, 'evaluation_packet_template': True, 'sensitivity_fixture': {'reads': 9, 'changed_reads': 5, 'unique_counts': [3, 3, 5]}, 'ghcr_manifest_digest': digest, 'ghcr_platforms': ['linux/amd64', 'linux/arm64'], 'workflow': run_url}, indent=2) + '\n')
     command('gh', 'release', 'upload', tag, str(verification / 'verification.json'), '--repo', REPOSITORY, '--clobber')
     command('gh', 'release', 'edit', tag, '--repo', REPOSITORY, '--draft=false', '--latest', '--title', 'DotMatch ' + version, '--notes-file', str(ROOT / 'docs/releases' / (tag + '.md')))
-    print(f'Published {tag}: checked GitHub artifacts, identical public PyPI hashes, clean native workflow installation, and both GHCR architectures.')
+    print(f'Published {tag}: checked GitHub artifacts, build provenance attestations, identical public PyPI hashes, clean native workflow installation, and both GHCR architectures.')
 
 
 def main():
