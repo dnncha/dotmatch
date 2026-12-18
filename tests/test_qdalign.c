@@ -1342,6 +1342,341 @@ static void levenshtein_k2_pigeonhole_and_early_exit_tests(void) {
     }
 }
 
+static void levenshtein_k3_pigeonhole_and_early_exit_tests(void) {
+    {
+        const char *targets[] = {
+            "ACGTACGTACGTACGTACGT",
+            "TCGTACGTACGTACGTACGT",
+            "TTGTACGTACGTACGTACGT",
+            "TTTACGTACGTACGTACGT",
+            "ACGTACGTACGTACGTACG",
+            "ACGTACGTACGTACGTACGTA",
+            "ACGTACGTACGTACGTAC",
+            "ACGTACGTACGTACGTACGTTT",
+            "ACGTACGTACGTACGTACGTTTA",
+            "GGGGGGGGGGGGGGGGGGGG",
+        };
+        const size_t n_targets = sizeof(targets) / sizeof(targets[0]);
+        size_t target_lens[sizeof(targets) / sizeof(targets[0])];
+        for (size_t i = 0; i < n_targets; ++i) target_lens[i] = strlen(targets[i]);
+
+        const char *reads[] = {"ACGTACGTACGTACGTACGT"};
+        size_t read_lens[] = {20};
+        qdaln_match_result scan[1];
+        qdaln_match_result full[1];
+        qdaln_match_result status_only[1];
+        qdaln_index_stats full_stats;
+        qdaln_index_stats status_stats;
+
+        qdaln_index *idx = qdaln_index_build(targets, target_lens, n_targets);
+        assert(idx != NULL);
+        assert(qdaln_match_many(reads, read_lens, 1, targets, target_lens, n_targets, 3, scan) == 0);
+        assert(qdaln_index_assign_stats(idx, reads, read_lens, 1, 3, full, &full_stats) == 0);
+        assert(qdaln_index_assign_status_stats(idx, reads, read_lens, 1, 3, status_only, &status_stats) == 0);
+
+        assert_match_result(full[0], scan[0]);
+        assert(full[0].status == QDALN_MATCH_UNIQUE);
+        assert(full[0].target_index == 0);
+        assert(full[0].best_distance == 0);
+        assert(full[0].second_best_distance == 1);
+        assert(full[0].match_count == 9);
+
+        assert_status_matches_oracle(status_only[0], scan[0]);
+        assert(status_stats.candidates_verified == 1);
+        assert(full_stats.candidates_verified > status_stats.candidates_verified);
+        qdaln_index_free(idx);
+    }
+
+    {
+        const char *targets[] = {
+            "GCTAGCTAGCATCGATCGAT",                 /* len 20 */
+            "ATCGATCGATCGATCG",                     /* len 16 (min pigeonhole len) */
+            "ATCGATCGATCGATCGATCGATCGATCGATCG",     /* len 32 (max encodable len) */
+            "CCCCCCCCCCCCCCCCCCCC",                 /* len 20 distractor */
+            "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",     /* len 32 distractor */
+        };
+        const size_t n_targets = sizeof(targets) / sizeof(targets[0]);
+        size_t target_lens[sizeof(targets) / sizeof(targets[0])];
+        for (size_t i = 0; i < n_targets; ++i) target_lens[i] = strlen(targets[i]);
+
+        const char *reads[] = {
+            "AGCTAGCATCGATCGAT",
+            "GCTAGCTAGCATCGATC",
+            "CTAGCTAGCATCGATCA",
+            "AAGCTAGCATCGATCGAT",
+            "ACTAGCTAGCATCGATCGG",
+            "CTAGCTAGCAATCGATCGA",
+            "TTTAGCTAGCATCGATCGAC",
+            "CTAGCTAGCAATCGATCGAA",
+            "AACTAGCTAGCATCGATCGAA",
+            "AAGCTAGCTAGCATCGATCGA",
+            "AAGCTAGCTAGCATCGATCGAC",
+            "AAAGCTAGCTAGCATCGATCGAT",
+            "GCTAGCTAGCATCGATCGATAAA",
+            "AGCTAGCTAGCAATCGATCGATA",
+            "GATCGATCGATCG",
+            "AAAATCGATCGATCGATCG",
+            "GATCGATCGATCGATCGATCGATCGATCG",
+            "TTCGATCGATCGTTCGATCGATCGATCGATCA",
+            "TTTTGCTAGCATCGATCGAA",
+            "AAAAAAAAAAAAAAAAAAAA",
+        };
+        const size_t n_reads = sizeof(reads) / sizeof(reads[0]);
+        size_t read_lens[sizeof(reads) / sizeof(reads[0])];
+        for (size_t i = 0; i < n_reads; ++i) read_lens[i] = strlen(reads[i]);
+
+        qdaln_match_result scan[sizeof(reads) / sizeof(reads[0])];
+        qdaln_match_result full[sizeof(reads) / sizeof(reads[0])];
+        qdaln_match_result status_only[sizeof(reads) / sizeof(reads[0])];
+
+        qdaln_index *idx = qdaln_index_build(targets, target_lens, n_targets);
+        assert(idx != NULL);
+        assert(qdaln_match_many(reads, read_lens, n_reads, targets, target_lens, n_targets, 3, scan) == 0);
+        assert(qdaln_index_assign_stats(idx, reads, read_lens, n_reads, 3, full, NULL) == 0);
+        assert(qdaln_index_assign_status_stats(idx, reads, read_lens, n_reads, 3, status_only, NULL) == 0);
+
+        for (size_t i = 0; i < n_reads; ++i) {
+            assert_match_result(full[i], scan[i]);
+            assert_status_matches_oracle(status_only[i], scan[i]);
+        }
+        assert(full[0].status == QDALN_MATCH_UNIQUE && full[0].target_index == 0 && full[0].best_distance == 3);
+        assert(full[11].status == QDALN_MATCH_UNIQUE && full[11].target_index == 0 && full[11].best_distance == 3);
+        assert(full[14].status == QDALN_MATCH_UNIQUE && full[14].target_index == 1 && full[14].best_distance == 3);
+        assert(full[15].status == QDALN_MATCH_UNIQUE && full[15].target_index == 1 && full[15].best_distance == 3);
+        assert(full[16].status == QDALN_MATCH_UNIQUE && full[16].target_index == 2 && full[16].best_distance == 3);
+        assert(full[17].status == QDALN_MATCH_UNIQUE && full[17].target_index == 2 && full[17].best_distance == 3);
+        assert(full[19].status == QDALN_MATCH_NONE);
+        qdaln_index_free(idx);
+    }
+
+    {
+        const char *targets[] = {
+            "ACGTACGTACGTACGTACGT", /* 0: duplicate exact */
+            "ACGTACGTACGTACGTACGT", /* 1: duplicate exact */
+            "TGCATGCATGCATGCATGCA", /* 2: tied dist 1 */
+            "TGCATGCATGCATGCATGCG", /* 3: tied dist 1 */
+            "GGAAACCCGGGTTTAAACCC", /* 4: dist 3 */
+            "TTAAACCCGGGTTTAAACCC", /* 5: tied dist 3 */
+            "CCAAACCCGGGTTTAAACCC", /* 6: tied dist 3 */
+        };
+        const size_t n_targets = sizeof(targets) / sizeof(targets[0]);
+        size_t target_lens[sizeof(targets) / sizeof(targets[0])];
+        for (size_t i = 0; i < n_targets; ++i) target_lens[i] = strlen(targets[i]);
+
+        const char *reads[] = {
+            "ACGTACGTACGTACGTACGT", /* tied dist 0 -> target 0 */
+            "TGCATGCATGCATGCATGCT", /* tied dist 1 -> target 2 */
+            "AAAAACCCGGGTTTAAACCA", /* tied dist 3 -> target 4 */
+        };
+        const size_t n_reads = sizeof(reads) / sizeof(reads[0]);
+        size_t read_lens[] = {20, 20, 20};
+        qdaln_match_result scan[3];
+        qdaln_match_result full[3];
+        qdaln_match_result status_only[3];
+        qdaln_index_stats dup_status_stats;
+
+        qdaln_index *idx = qdaln_index_build(targets, target_lens, n_targets);
+        assert(idx != NULL);
+        assert(qdaln_match_many(reads, read_lens, n_reads, targets, target_lens, n_targets, 3, scan) == 0);
+        assert(qdaln_index_assign_stats(idx, reads, read_lens, n_reads, 3, full, NULL) == 0);
+        assert(qdaln_index_assign_status_stats(idx, reads, read_lens, n_reads, 3, status_only, NULL) == 0);
+
+        for (size_t i = 0; i < n_reads; ++i) {
+            assert_match_result(full[i], scan[i]);
+            assert_status_matches_oracle(status_only[i], scan[i]);
+        }
+        assert(full[0].status == QDALN_MATCH_AMBIGUOUS && full[0].target_index == 0 && full[0].best_distance == 0);
+        assert(full[1].status == QDALN_MATCH_AMBIGUOUS && full[1].target_index == 2 && full[1].best_distance == 1);
+        assert(full[2].status == QDALN_MATCH_AMBIGUOUS && full[2].target_index == 4 && full[2].best_distance == 3);
+
+        assert(qdaln_index_assign_status_stats(idx, &reads[0], &read_lens[0], 1, 3, &status_only[0],
+                                               &dup_status_stats) == 0);
+        assert_status_matches_oracle(status_only[0], scan[0]);
+        assert(dup_status_stats.candidates_verified == 2);
+        qdaln_index_free(idx);
+    }
+
+    {
+        const char *targets[] = {
+            "ACGTACGTACGTACG",                     /* 0: len 15 (short encodable) */
+            "TTTTNTTTTACGTACGTACG",                /* 1: non-ACGT target (len 20) */
+            "ATCGATCGATCGATCGATCGATCGATCGATCGAAA", /* 2: len 35 (> 32, non-encodable) */
+            "GCTAGCTAGCATCGATCGAT",                /* 3: len 20 encodable */
+            "ACGTACGTAC",                          /* 4: len 10 (short encodable) */
+        };
+        const size_t n_targets = sizeof(targets) / sizeof(targets[0]);
+        size_t target_lens[sizeof(targets) / sizeof(targets[0])];
+        for (size_t i = 0; i < n_targets; ++i) target_lens[i] = strlen(targets[i]);
+
+        const char *reads[] = {
+            "ACGTACGTACGTACGTAC",               /* len 18 -> within radius 3 of len 15 (fallback) */
+            "TTTTATTTTACGTACGTACG",             /* len 20 -> matches non-ACGT target 1 at dist 1 */
+            "ATCGATCGATCGATCGATCGATCGATCGATCG", /* len 32 -> matches len-35 target 2 at dist 3 */
+            "GCTAGCTAGCATCGATCAAA",             /* len 20 -> matches target 3 at dist 2 (no short in [17,23]) */
+            "ACGTACGTACGT",                     /* len 12 -> matches target 4 at dist 2 (fallback) */
+            "GCTAGCTNGCATCGATCGAT",             /* len 20 non-ACGT read -> fallback */
+            "ATCGATCGATCGATCGATCGATCGATCGATCGAA", /* len 34 > 32 read -> fallback */
+        };
+        const size_t n_reads = sizeof(reads) / sizeof(reads[0]);
+        size_t read_lens[sizeof(reads) / sizeof(reads[0])];
+        for (size_t i = 0; i < n_reads; ++i) read_lens[i] = strlen(reads[i]);
+
+        qdaln_match_result scan[sizeof(reads) / sizeof(reads[0])];
+        qdaln_match_result full[sizeof(reads) / sizeof(reads[0])];
+        qdaln_match_result status_only[sizeof(reads) / sizeof(reads[0])];
+
+        qdaln_index *idx = qdaln_index_build(targets, target_lens, n_targets);
+        assert(idx != NULL);
+        assert(qdaln_match_many(reads, read_lens, n_reads, targets, target_lens, n_targets, 3, scan) == 0);
+        assert(qdaln_index_assign_stats(idx, reads, read_lens, n_reads, 3, full, NULL) == 0);
+        assert(qdaln_index_assign_status_stats(idx, reads, read_lens, n_reads, 3, status_only, NULL) == 0);
+
+        for (size_t i = 0; i < n_reads; ++i) {
+            assert_match_result(full[i], scan[i]);
+            assert_status_matches_oracle(status_only[i], scan[i]);
+        }
+        assert(full[0].status == QDALN_MATCH_UNIQUE && full[0].target_index == 0 && full[0].best_distance == 3);
+        assert(full[1].status == QDALN_MATCH_UNIQUE && full[1].target_index == 1 && full[1].best_distance == 1);
+        assert(full[2].status == QDALN_MATCH_UNIQUE && full[2].target_index == 2 && full[2].best_distance == 3);
+        assert(full[3].status == QDALN_MATCH_UNIQUE && full[3].target_index == 3 && full[3].best_distance == 2);
+        assert(full[4].status == QDALN_MATCH_UNIQUE && full[4].target_index == 4 && full[4].best_distance == 2);
+        assert(full[5].status == QDALN_MATCH_UNIQUE && full[5].target_index == 3 && full[5].best_distance == 1);
+        assert(full[6].status == QDALN_MATCH_UNIQUE && full[6].target_index == 2 && full[6].best_distance == 1);
+        qdaln_index_free(idx);
+    }
+}
+
+static void levenshtein_k3_pruning_regression_tests(void) {
+    const size_t n_targets = 512;
+    const size_t tlen = 20;
+    char (*storage)[21] = (char (*)[21])malloc(n_targets * sizeof(*storage));
+    const char **targets = (const char **)malloc(n_targets * sizeof(*targets));
+    size_t *target_lens = (size_t *)malloc(n_targets * sizeof(*target_lens));
+    assert(storage != NULL && targets != NULL && target_lens != NULL);
+
+    for (size_t i = 0; i < n_targets; ++i) {
+        rand_seq(storage[i], tlen);
+        targets[i] = storage[i];
+        target_lens[i] = tlen;
+    }
+
+    qdaln_index *idx = qdaln_index_build(targets, target_lens, n_targets);
+    assert(idx != NULL);
+
+    const char *exact_read = targets[0];
+    size_t exact_len = tlen;
+    qdaln_match_result scan[1];
+    qdaln_match_result full[1];
+    qdaln_match_result status_only[1];
+    qdaln_index_stats full_stats;
+    qdaln_index_stats status_stats;
+
+    assert(qdaln_match_many(&exact_read, &exact_len, 1, targets, target_lens, n_targets, 3, scan) == 0);
+    assert(qdaln_index_assign_stats(idx, &exact_read, &exact_len, 1, 3, full, &full_stats) == 0);
+    assert(qdaln_index_assign_status_stats(idx, &exact_read, &exact_len, 1, 3, status_only, &status_stats) == 0);
+
+    assert_match_result(full[0], scan[0]);
+    assert_status_matches_oracle(status_only[0], scan[0]);
+    assert(full_stats.candidates_verified < n_targets);
+    assert(status_stats.candidates_verified <= full_stats.candidates_verified);
+    if (scan[0].status == QDALN_MATCH_UNIQUE) {
+        assert(status_stats.candidates_verified == 1);
+    }
+
+    char mutated[21];
+    memcpy(mutated, targets[17], tlen + 1);
+    mutated[2] = mutated[2] == 'A' ? 'C' : 'A';
+    mutated[9] = mutated[9] == 'G' ? 'T' : 'G';
+    mutated[16] = mutated[16] == 'C' ? 'A' : 'C';
+    const char *mut_read = mutated;
+    size_t mut_len = tlen;
+
+    assert(qdaln_match_many(&mut_read, &mut_len, 1, targets, target_lens, n_targets, 3, scan) == 0);
+    assert(qdaln_index_assign_stats(idx, &mut_read, &mut_len, 1, 3, full, &full_stats) == 0);
+    assert(qdaln_index_assign_status_stats(idx, &mut_read, &mut_len, 1, 3, status_only, &status_stats) == 0);
+    assert_match_result(full[0], scan[0]);
+    assert_status_matches_oracle(status_only[0], scan[0]);
+    assert(full_stats.candidates_verified < n_targets);
+
+    qdaln_index_free(idx);
+    free(target_lens);
+    free(targets);
+    free(storage);
+}
+
+static size_t mutate_dna_edits(const char *src, size_t src_len, char *dst, size_t min_len, size_t max_len, int n_edits) {
+    static const char bases[4] = {'A', 'C', 'G', 'T'};
+    char tmp[40];
+    memcpy(tmp, src, src_len);
+    size_t len = src_len;
+    for (int e = 0; e < n_edits; ++e) {
+        uint64_t op = xorshift64() % 3ULL;
+        if (op == 0 && len > 0) {
+            size_t pos = (size_t)(xorshift64() % len);
+            char nb = bases[xorshift64() & 3ULL];
+            if (nb == tmp[pos]) nb = bases[(xorshift64() + 1ULL) & 3ULL];
+            tmp[pos] = nb;
+        } else if (op == 1 && len > min_len) {
+            size_t pos = (size_t)(xorshift64() % len);
+            memmove(tmp + pos, tmp + pos + 1, len - pos - 1);
+            --len;
+        } else if (len < max_len) {
+            size_t pos = (size_t)(xorshift64() % (len + 1));
+            memmove(tmp + pos + 1, tmp + pos, len - pos);
+            tmp[pos] = bases[xorshift64() & 3ULL];
+            ++len;
+        }
+    }
+    memcpy(dst, tmp, len);
+    dst[len] = '\0';
+    return len;
+}
+
+static void levenshtein_k3_differential_fuzz_tests(void) {
+    char reads_buf[8][36];
+    char targets_buf[12][36];
+    const char *reads[8];
+    const char *targets[12];
+    size_t read_lens[8];
+    size_t target_lens[12];
+    qdaln_match_result scan[8];
+    qdaln_match_result full[8];
+    qdaln_match_result status_only[8];
+
+    for (size_t trial = 0; trial < 2000; ++trial) {
+        size_t n_targets = 2 + (size_t)(xorshift64() % 11ULL);
+        size_t n_reads = 1 + (size_t)(xorshift64() % 8ULL);
+        for (size_t i = 0; i < n_targets; ++i) {
+            if (i > 0 && (xorshift64() % 10ULL) == 0) {
+                size_t base = (size_t)(xorshift64() % i);
+                int edits = (int)(xorshift64() % 3ULL);
+                target_lens[i] = mutate_dna_edits(targets_buf[base], target_lens[base], targets_buf[i], 16, 32, edits);
+            } else {
+                target_lens[i] = 16 + (size_t)(xorshift64() % 17ULL); /* 16..32 */
+                rand_seq(targets_buf[i], target_lens[i]);
+            }
+            targets[i] = targets_buf[i];
+        }
+        for (size_t i = 0; i < n_reads; ++i) {
+            size_t src = (size_t)(xorshift64() % n_targets);
+            int edits = (int)(xorshift64() % 5ULL); /* 0..4 edits */
+            read_lens[i] = mutate_dna_edits(targets_buf[src], target_lens[src], reads_buf[i], 13, 32, edits);
+            reads[i] = reads_buf[i];
+        }
+
+        qdaln_index *idx = qdaln_index_build(targets, target_lens, n_targets);
+        assert(idx != NULL);
+        assert(qdaln_match_many(reads, read_lens, n_reads, targets, target_lens, n_targets, 3, scan) == 0);
+        assert(qdaln_index_assign_stats(idx, reads, read_lens, n_reads, 3, full, NULL) == 0);
+        assert(qdaln_index_assign_status_stats(idx, reads, read_lens, n_reads, 3, status_only, NULL) == 0);
+        for (size_t i = 0; i < n_reads; ++i) {
+            assert_match_result(full[i], scan[i]);
+            assert_status_matches_oracle(status_only[i], scan[i]);
+        }
+        qdaln_index_free(idx);
+    }
+}
+
 typedef struct large_panel {
     char (*storage)[34];
     const char **targets;
@@ -1639,6 +1974,9 @@ int main(void) {
     index_status_shortcut_k2_stops_after_ambiguity_tests();
     index_status_shortcut_k2_unknown_stops_after_ambiguity_tests();
     levenshtein_k2_pigeonhole_and_early_exit_tests();
+    levenshtein_k3_pigeonhole_and_early_exit_tests();
+    levenshtein_k3_pruning_regression_tests();
+    levenshtein_k3_differential_fuzz_tests();
     large_panel_oracle_tests();
     fuzz_tests();
     batch_fuzz_tests();
