@@ -329,7 +329,11 @@ def validate_assay_spec(assay: AssaySpec) -> None:
             if "condition" in sample:
                 _require_safe_identifier(sample.get("condition"), f"samples[{i}].condition")
             _require_existing_path(assay, sample.get("fastq"), f"samples[{i}].fastq")
-        _require_extract(data, "extract")
+        _require_extract(data, "extract", allow_anchors=True)
+        if _has_extract_anchors(_table(data, "extract")) and "auto_offset" in assignment:
+            raise AssaySpecError(
+                "extract.upstream_anchor/downstream_anchor cannot be combined with assignment.auto_offset"
+            )
     elif mode == "demux":
         _require_path(assay, "barcodes")
         _require_path(assay, "reads")
@@ -2175,7 +2179,7 @@ def _autopsy_count(assay: AssaySpec, native: Path, out_dir: Path, findings: list
             "--reads",
             str(_execution_fastq(assay, sample)),
             "--target-start",
-            str(extract["start"]),
+            str(extract.get("start", extract.get("anchor_search_start", 0))),
             "--target-length",
             str(extract["length"]),
             "--k",
@@ -2470,6 +2474,7 @@ def _compile_count(assay: AssaySpec, steps: list[PlanStep], artifacts: dict[str,
             "report": out_dir / "report.html",
         }
     )
+    has_anchor = _has_extract_anchors(extract)
     cmd = [
         "dotmatch-native",
         "crispr-count" if assay.assay_type == "crispr" else "count",
@@ -2477,31 +2482,54 @@ def _compile_count(assay: AssaySpec, steps: list[PlanStep], artifacts: dict[str,
         str(_spec_path(assay, "targets")),
         "--samples",
         str(samples_path),
-        "--guide-start" if assay.assay_type == "crispr" else "--target-start",
-        str(extract["start"]),
-        "--guide-length" if assay.assay_type == "crispr" else "--target-length",
-        str(extract["length"]),
-        "--k",
-        str(assignment.get("k", 1)),
-        "--metric",
-        str(assignment.get("metric", "levenshtein")),
-        "--ambiguous",
-        str(assignment.get("ambiguous", "discard")),
-        "--threads",
-        str(_table(data, "run").get("threads", 1)),
-        "--out",
-        str(artifacts["counts"]),
-        "--summary",
-        str(artifacts["summary"]),
-        "--sample-qc",
-        str(artifacts["sample_qc"]),
-        "--target-counts-long",
-        str(artifacts["target_counts_long"]),
-        "--report",
-        str(artifacts["report"]),
-        "--report-audit-dir",
-        str(artifacts["audit"]),
     ]
+    if "start" in extract:
+        cmd.extend(
+            [
+                "--guide-start" if assay.assay_type == "crispr" else "--target-start",
+                str(extract["start"]),
+            ]
+        )
+    cmd.extend(
+        [
+            "--guide-length" if assay.assay_type == "crispr" else "--target-length",
+            str(extract["length"]),
+        ]
+    )
+    if "upstream_anchor" in extract:
+        cmd.extend(["--upstream-anchor", str(extract["upstream_anchor"])])
+    if "downstream_anchor" in extract:
+        cmd.extend(["--downstream-anchor", str(extract["downstream_anchor"])])
+    if "anchor_search_start" in extract:
+        cmd.extend(["--anchor-search-start", str(extract["anchor_search_start"])])
+    if "anchor_search_end" in extract:
+        cmd.extend(["--anchor-search-end", str(extract["anchor_search_end"])])
+    if "anchor_max_mismatches" in extract:
+        cmd.extend(["--anchor-max-mismatches", str(extract["anchor_max_mismatches"])])
+    cmd.extend(
+        [
+            "--k",
+            str(assignment.get("k", 1)),
+            "--metric",
+            str(assignment.get("metric", "levenshtein")),
+            "--ambiguous",
+            str(assignment.get("ambiguous", "discard")),
+            "--threads",
+            str(_table(data, "run").get("threads", 1)),
+            "--out",
+            str(artifacts["counts"]),
+            "--summary",
+            str(artifacts["summary"]),
+            "--sample-qc",
+            str(artifacts["sample_qc"]),
+            "--target-counts-long",
+            str(artifacts["target_counts_long"]),
+            "--report",
+            str(artifacts["report"]),
+            "--report-audit-dir",
+            str(artifacts["audit"]),
+        ]
+    )
     if assay.assay_type != "crispr":
         cmd.extend(["--format", format_name])
     if _extract_orientation(assay) == "reverse_complement":
@@ -2554,30 +2582,31 @@ def _compile_count(assay: AssaySpec, steps: list[PlanStep], artifacts: dict[str,
             )
         )
 
-    first_sample = _samples(data)[0]
-    validate = [
-        "dotmatch-native",
-        "validate",
-        "--targets",
-        str(_spec_path(assay, "targets")),
-        "--reads",
-        str(_execution_fastq(assay, first_sample)),
-        "--target-start",
-        str(extract["start"]),
-        "--target-length",
-        str(extract["length"]),
-        "--k",
-        str(assignment.get("k", 1)),
-        "--metric",
-        str(assignment.get("metric", "levenshtein")),
-        "--sample",
-        "100000",
-    ]
-    if "indel_window" in assignment:
-        validate.extend(["--indel-window", str(assignment["indel_window"])])
-    if _extract_orientation(assay) == "reverse_complement":
-        validate.append("--reverse-complement")
-    steps.append(PlanStep("validate", validate))
+    if not has_anchor:
+        first_sample = _samples(data)[0]
+        validate = [
+            "dotmatch-native",
+            "validate",
+            "--targets",
+            str(_spec_path(assay, "targets")),
+            "--reads",
+            str(_execution_fastq(assay, first_sample)),
+            "--target-start",
+            str(extract["start"]),
+            "--target-length",
+            str(extract["length"]),
+            "--k",
+            str(assignment.get("k", 1)),
+            "--metric",
+            str(assignment.get("metric", "levenshtein")),
+            "--sample",
+            "100000",
+        ]
+        if "indel_window" in assignment:
+            validate.extend(["--indel-window", str(assignment["indel_window"])])
+        if _extract_orientation(assay) == "reverse_complement":
+            validate.append("--reverse-complement")
+        steps.append(PlanStep("validate", validate))
 
 
 def _compile_demux(assay: AssaySpec, steps: list[PlanStep], artifacts: dict[str, Path]) -> None:
@@ -3032,6 +3061,25 @@ def _write_methods_md(path: Path, plan: AssayPlan, manifest: Mapping[str, Any], 
 def _methods_extract_lines(assay: AssaySpec) -> list[str]:
     if assay.mode in {"count", "demux"}:
         extract = _table(assay.data, "extract")
+        if _has_extract_anchors(extract):
+            lines = [
+                f"- Primary window: start `{extract.get('start', 'anchored')}`, length `{extract.get('length')}`, "
+                f"orientation `{extract.get('orientation', 'forward')}`"
+            ]
+            anchor_parts: list[str] = []
+            if "upstream_anchor" in extract:
+                anchor_parts.append(f"upstream `{str(extract['upstream_anchor']).upper()}`")
+            if "downstream_anchor" in extract:
+                anchor_parts.append(f"downstream `{str(extract['downstream_anchor']).upper()}`")
+            search_start = extract.get("anchor_search_start", 0)
+            search_end = extract.get("anchor_search_end")
+            if search_end is not None:
+                anchor_parts.append(f"search range `{search_start}..{search_end}`")
+            else:
+                anchor_parts.append(f"search start `{search_start}`")
+            anchor_parts.append(f"max mismatches `{extract.get('anchor_max_mismatches', 0)}`")
+            lines.append("- Flanking anchors: " + ", ".join(anchor_parts))
+            return lines
         return [
             f"- Primary window: start `{extract.get('start')}`, length `{extract.get('length')}`, "
             f"orientation `{extract.get('orientation', 'forward')}`"
@@ -3927,6 +3975,8 @@ def _backend_optimizer_features(assay: AssaySpec) -> tuple[dict[str, Any], list[
         target_lengths = target_set.lengths
         uniform_target_length = len(target_lengths) == 1
         acgt_packable = bool(target_set.sequences) and all(set(seq) <= {"A", "C", "G", "T"} for seq in target_set.sequences)
+    if _has_extract_anchors(extract):
+        reason_codes.append("anchored_extract_not_gpu_supported")
     if metric != "hamming":
         reason_codes.append("metric_not_gpu_supported")
     if k != 1:
@@ -4038,6 +4088,8 @@ def _gpu_eligible(assay: AssaySpec) -> bool:
     elif assay.mode == "pair-count":
         return False
     else:
+        return False
+    if _has_extract_anchors(extract):
         return False
     length = extract.get("length")
     if not isinstance(length, int) or not 1 <= length <= 32:
@@ -5253,11 +5305,60 @@ def _require_bool(value: Any, name: str) -> None:
         raise AssaySpecError(f"{name} must be a boolean")
 
 
-def _require_extract(data: Mapping[str, Any], name: str, *, allow_auto: bool = False) -> None:
+def _has_extract_anchors(extract: Mapping[str, Any]) -> bool:
+    return bool(extract.get("upstream_anchor")) or bool(extract.get("downstream_anchor"))
+
+
+def _require_anchor_sequence(value: Any, name: str) -> None:
+    if not isinstance(value, str) or not value or len(value) > 256:
+        raise AssaySpecError(f"{name} must be a non-empty A/C/G/T string (max 256 bp)")
+    if not set(value.upper()) <= {"A", "C", "G", "T"}:
+        raise AssaySpecError(f"{name} must contain only A, C, G, or T bases")
+
+
+def _require_extract(
+    data: Mapping[str, Any], name: str, *, allow_auto: bool = False, allow_anchors: bool = False
+) -> None:
     table = _table(data, name)
+    anchor_keys = (
+        "upstream_anchor",
+        "downstream_anchor",
+        "anchor_search_start",
+        "anchor_search_end",
+        "anchor_max_mismatches",
+    )
+    has_any_anchor_key = any(key in table for key in anchor_keys)
+    if has_any_anchor_key and not allow_anchors:
+        raise AssaySpecError(f"{name} flanking-anchor fields are supported for count mode only")
+    if "upstream_anchor" in table:
+        _require_anchor_sequence(table["upstream_anchor"], f"{name}.upstream_anchor")
+    if "downstream_anchor" in table:
+        _require_anchor_sequence(table["downstream_anchor"], f"{name}.downstream_anchor")
+    has_anchor = _has_extract_anchors(table)
+    if not has_anchor and any(
+        key in table for key in ("anchor_search_start", "anchor_search_end", "anchor_max_mismatches")
+    ):
+        raise AssaySpecError(
+            f"{name}.anchor_search_start, anchor_search_end, and anchor_max_mismatches require "
+            f"{name}.upstream_anchor or {name}.downstream_anchor"
+        )
+    if "anchor_search_start" in table:
+        _require_int_range(table["anchor_search_start"], 0, 10**9, f"{name}.anchor_search_start")
+    if "anchor_search_end" in table:
+        _require_int_range(table["anchor_search_end"], 0, 10**9, f"{name}.anchor_search_end")
+    if (
+        "anchor_search_start" in table
+        and "anchor_search_end" in table
+        and int(table["anchor_search_end"]) < int(table["anchor_search_start"])
+    ):
+        raise AssaySpecError(f"{name}.anchor_search_end must be >= {name}.anchor_search_start")
+    if "anchor_max_mismatches" in table:
+        _require_int_range(table["anchor_max_mismatches"], 0, 10**9, f"{name}.anchor_max_mismatches")
     if "start" not in table:
-        raise AssaySpecError(f"{name}.start is required")
-    _require_int_range(table["start"], 0, 10**9, f"{name}.start")
+        if not has_anchor:
+            raise AssaySpecError(f"{name}.start is required")
+    else:
+        _require_int_range(table["start"], 0, 10**9, f"{name}.start")
     length = table.get("length")
     if allow_auto and length == "auto":
         return

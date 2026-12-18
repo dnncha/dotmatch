@@ -217,6 +217,14 @@ static void count_help_manual(FILE *out, const char *argv0, int crispr_mode) {
         fprintf(out, "  --target-length L    Length of the target window to extract.\n");
         fprintf(out, "  --out PATH           Count matrix output.\n");
     }
+    fprintf(out, "\nFlanking-anchor extraction options:\n");
+    fprintf(out, "  --upstream-anchor SEQ    Upstream constant sequence immediately preceding the target.\n");
+    fprintf(out, "                           Makes --target-start/--guide-start optional.\n");
+    fprintf(out, "  --downstream-anchor SEQ  Downstream constant sequence immediately following the target.\n");
+    fprintf(out, "                           Makes --target-start/--guide-start optional.\n");
+    fprintf(out, "  --anchor-search-start N  Zero-based minimum anchor start position in each read (default 0).\n");
+    fprintf(out, "  --anchor-search-end N    Zero-based maximum anchor start position (inclusive).\n");
+    fprintf(out, "  --anchor-max-mismatches N Maximum Hamming mismatches allowed per anchor (default 0).\n");
     fprintf(out, "\nAssignment options:\n");
     fprintf(out, "  --k 0|1|2|3              Maximum correction radius. Levenshtein supports k=0..2;\n");
     fprintf(out, "                           Hamming supports k=0..3 for fixed-length windows.\n");
@@ -1294,6 +1302,18 @@ static const char *correction_name(int kind) {
     }
 }
 
+typedef struct anchor_config {
+    int enabled;
+    const char *upstream;
+    size_t upstream_len;
+    const char *downstream;
+    size_t downstream_len;
+    size_t search_start;
+    size_t search_end;
+    int has_search_end;
+    size_t max_mismatches;
+} anchor_config;
+
 typedef struct count_stats {
     unsigned long long total;
     unsigned long long unique;
@@ -1302,6 +1322,7 @@ typedef struct count_stats {
     unsigned long long ambiguous;
     unsigned long long unmatched;
     unsigned long long invalid;
+    unsigned long long anchor_miss;
     unsigned long long candidates_considered;
     unsigned long long candidates_verified;
 } count_stats;
@@ -2410,6 +2431,7 @@ typedef struct count_sample_job {
     double offset_min_fraction;
     size_t read_threads;
     int max_correction_qual;
+    anchor_config anchors;
     int rc;
     count_dirty_slots *dirty_slots;
     count_progress *progress;
@@ -3528,6 +3550,7 @@ static void merge_count_stats(count_stats *dst, const count_stats *src) {
     dst->ambiguous += src->ambiguous;
     dst->unmatched += src->unmatched;
     dst->invalid += src->invalid;
+    dst->anchor_miss += src->anchor_miss;
     dst->candidates_considered += src->candidates_considered;
     dst->candidates_verified += src->candidates_verified;
 }
@@ -3889,9 +3912,333 @@ static void fill_direct_hamming_codes(const char *seq, size_t seq_len, const off
     }
 }
 
+static int parse_anchor_sequence(const char *raw, char *out, size_t out_cap, size_t *len_out) {
+    if (raw == NULL || out == NULL || len_out == NULL || out_cap < 2) return -1;
+    size_t n = strlen(raw);
+    if (n == 0 || n >= out_cap) return -1;
+    for (size_t i = 0; i < n; ++i) {
+        char c = raw[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        if (c != 'A' && c != 'C' && c != 'G' && c != 'T') return -1;
+        out[i] = c;
+    }
+    out[n] = '\0';
+    *len_out = n;
+    return 0;
+}
+
+static int anchor_hamming_within(const char *seq, const char *anchor, size_t len, size_t max_mm, size_t *mm_out) {
+    size_t mm = 0;
+    for (size_t i = 0; i < len; ++i) {
+        char c = seq[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        if (c != anchor[i]) {
+            ++mm;
+            if (mm > max_mm) return 0;
+        }
+    }
+    *mm_out = mm;
+    return 1;
+}
+
+static int resolve_read_anchor(const anchor_config *cfg, const char *seq, size_t seq_len, size_t target_len,
+                               size_t indel_window, count_metric metric, size_t *extract_start_out,
+                               size_t *extract_len_out, size_t *downstream_end_out) {
+    if (cfg == NULL || !cfg->enabled || target_len == 0) return 0;
+    size_t min_len = target_len;
+    size_t max_len = target_len;
+    if (metric == COUNT_METRIC_LEVENSHTEIN && indel_window != 0) {
+        min_len = target_len > indel_window ? target_len - indel_window : 1;
+        max_len = target_len + indel_window;
+    }
+
+    if (cfg->upstream != NULL && cfg->downstream == NULL) {
+        if (seq_len < cfg->upstream_len + min_len) return 0;
+        size_t max_pos = seq_len - cfg->upstream_len - min_len;
+        if (cfg->has_search_end && cfg->search_end < max_pos) max_pos = cfg->search_end;
+        if (cfg->search_start > max_pos) return 0;
+
+        size_t best_mm = 0;
+        size_t best_pos = 0;
+        size_t best_count = 0;
+        for (size_t pos = cfg->search_start; pos <= max_pos; ++pos) {
+            size_t mm = 0;
+            if (!anchor_hamming_within(seq + pos, cfg->upstream, cfg->upstream_len, cfg->max_mismatches, &mm)) {
+                continue;
+            }
+            if (best_count == 0 || mm < best_mm) {
+                best_mm = mm;
+                best_pos = pos;
+                best_count = 1;
+            } else if (mm == best_mm) {
+                ++best_count;
+            }
+        }
+        if (best_count != 1) return 0;
+        *extract_start_out = best_pos + cfg->upstream_len;
+        *extract_len_out = target_len;
+        *downstream_end_out = 0;
+        return 1;
+    }
+
+    if (cfg->upstream == NULL && cfg->downstream != NULL) {
+        if (seq_len < min_len + cfg->downstream_len) return 0;
+        size_t min_pos = cfg->search_start > min_len ? cfg->search_start : min_len;
+        size_t max_pos = seq_len - cfg->downstream_len;
+        if (cfg->has_search_end && cfg->search_end < max_pos) max_pos = cfg->search_end;
+        if (min_pos > max_pos) return 0;
+
+        size_t best_mm = 0;
+        size_t best_pos = 0;
+        size_t best_count = 0;
+        for (size_t pos = min_pos; pos <= max_pos; ++pos) {
+            size_t mm = 0;
+            if (!anchor_hamming_within(seq + pos, cfg->downstream, cfg->downstream_len, cfg->max_mismatches, &mm)) {
+                continue;
+            }
+            if (best_count == 0 || mm < best_mm) {
+                best_mm = mm;
+                best_pos = pos;
+                best_count = 1;
+            } else if (mm == best_mm) {
+                ++best_count;
+            }
+        }
+        if (best_count != 1) return 0;
+        *downstream_end_out = best_pos;
+        *extract_start_out = best_pos >= target_len ? best_pos - target_len : 0;
+        *extract_len_out = target_len;
+        return 1;
+    }
+
+    if (cfg->upstream != NULL && cfg->downstream != NULL) {
+        if (seq_len < cfg->upstream_len + min_len + cfg->downstream_len) return 0;
+        size_t max_u_pos = seq_len - cfg->upstream_len - min_len - cfg->downstream_len;
+        if (cfg->has_search_end && cfg->search_end < max_u_pos) max_u_pos = cfg->search_end;
+        if (cfg->search_start > max_u_pos) return 0;
+
+        size_t best_mm = 0;
+        size_t best_start = 0;
+        size_t best_len = target_len;
+        size_t best_count = 0;
+        for (size_t u_pos = cfg->search_start; u_pos <= max_u_pos; ++u_pos) {
+            size_t u_mm = 0;
+            if (!anchor_hamming_within(seq + u_pos, cfg->upstream, cfg->upstream_len, cfg->max_mismatches, &u_mm)) {
+                continue;
+            }
+            size_t ins_start = u_pos + cfg->upstream_len;
+            for (size_t ins_len = min_len; ins_len <= max_len; ++ins_len) {
+                size_t d_pos = ins_start + ins_len;
+                if (d_pos + cfg->downstream_len > seq_len) break;
+                size_t d_mm = 0;
+                if (!anchor_hamming_within(seq + d_pos, cfg->downstream, cfg->downstream_len,
+                                           cfg->max_mismatches, &d_mm)) {
+                    continue;
+                }
+                size_t total_mm = u_mm + d_mm;
+                if (best_count == 0 || total_mm < best_mm) {
+                    best_mm = total_mm;
+                    best_start = ins_start;
+                    best_len = ins_len;
+                    best_count = 1;
+                } else if (total_mm == best_mm) {
+                    ++best_count;
+                }
+            }
+        }
+        if (best_count != 1) return 0;
+        *extract_start_out = best_start;
+        *extract_len_out = best_len;
+        *downstream_end_out = best_start + best_len;
+        return 1;
+    }
+
+    return 0;
+}
+
+static int direct_hamming_count_seq_anchored(count_sample_job *job, const char *seq, size_t seq_len) {
+    ++job->stats->total;
+    count_progress_tick(job->progress);
+
+    size_t extract_start = 0;
+    size_t extract_len = 0;
+    size_t downstream_end = 0;
+    if (!resolve_read_anchor(&job->anchors, seq, seq_len, job->hlookup->target_len, 0, COUNT_METRIC_HAMMING,
+                             &extract_start, &extract_len, &downstream_end) ||
+        extract_len != job->hlookup->target_len ||
+        extract_start > seq_len ||
+        job->hlookup->target_len > seq_len - extract_start) {
+        ++job->stats->invalid;
+        ++job->stats->anchor_miss;
+        return 0;
+    }
+
+    uint64_t code = 0;
+    unsigned char invalid_count = 0;
+    unsigned char bad_position = 0;
+    for (size_t j = 0; j < job->hlookup->target_len; ++j) {
+        uint64_t value = 0;
+        if (!dna2_base_fold_value(seq[extract_start + j], &value)) {
+            if (invalid_count < 255) ++invalid_count;
+            bad_position = (unsigned char)j;
+        }
+        code |= value << (2 * j);
+    }
+
+    if (job->k == 1 && job->assignment_policy == AMBIGUITY_POLICY_RADIUS) {
+        match_merge_state merge;
+        merge_state_init(&merge);
+        int rc = 0;
+        if (invalid_count == 0) {
+            const hamming_lookup_entry *entry =
+                    hamming_lookup_find(job->hlookup->exact, job->hlookup->exact_cap, code);
+            if (entry != NULL) {
+                job->stats->candidates_considered += (unsigned long long)entry->match_count;
+                job->stats->candidates_verified += (unsigned long long)entry->match_count;
+                rc = direct_hamming_merge_lookup_entry(&merge, entry, 0);
+            }
+            if (rc == 0) {
+                if (job->hlookup->seed_ready) {
+                    uint64_t seed0 = code_segment_local(code, 0, job->hlookup->seed0_len);
+                    uint64_t seed1 = code_segment_local(code, job->hlookup->seed0_len,
+                                                        job->hlookup->target_len - job->hlookup->seed0_len);
+                    if (direct_hamming_collect_seed_hits(job, &merge, 0, seed0, code) != 0 ||
+                        direct_hamming_collect_seed_hits(job, &merge, 1, seed1, code) != 0) {
+                        rc = -1;
+                    }
+                } else {
+                    entry = hamming_lookup_find(job->hlookup->mismatch, job->hlookup->mismatch_cap, code);
+                    if (entry != NULL) {
+                        job->stats->candidates_considered += (unsigned long long)entry->match_count;
+                        job->stats->candidates_verified += (unsigned long long)entry->match_count;
+                        rc = direct_hamming_merge_lookup_entry(&merge, entry, 1);
+                    }
+                }
+            }
+        } else if (invalid_count == 1) {
+            uint64_t shift = (uint64_t)2 * bad_position;
+            uint64_t mask = 3ULL << shift;
+            for (uint64_t b = 0; b < 4 && rc == 0; ++b) {
+                uint64_t patched = (code & ~mask) | (b << shift);
+                const hamming_lookup_entry *entry =
+                        hamming_lookup_find(job->hlookup->exact, job->hlookup->exact_cap, patched);
+                if (entry == NULL) continue;
+                job->stats->candidates_considered += (unsigned long long)entry->match_count;
+                job->stats->candidates_verified += (unsigned long long)entry->match_count;
+                rc = direct_hamming_merge_lookup_entry(&merge, entry, 1);
+            }
+        }
+        qdaln_match_result result = {-1, -1, -1, 0, QDALN_MATCH_INVALID};
+        if (rc == 0) {
+            merge_state_finish(&merge, &result);
+            if (result.status == QDALN_MATCH_INVALID) {
+                result = (qdaln_match_result){-1, -1, -1, 0, QDALN_MATCH_NONE};
+            }
+            rc = direct_hamming_apply_match_result(job, result, 1);
+        }
+        merge_state_free(&merge);
+        return rc;
+    }
+
+    int exact_target = -1;
+    int exact_ambiguous = 0;
+    if (invalid_count == 0) {
+        const hamming_lookup_entry *entry = hamming_lookup_find_exact(job->hlookup, code);
+        if (entry != NULL) {
+            job->stats->candidates_considered += (unsigned long long)entry->match_count;
+            job->stats->candidates_verified += (unsigned long long)entry->match_count;
+            if (job->k == 0) {
+                if (entry->match_count > 1) {
+                    ++job->stats->ambiguous;
+                } else {
+                    if (increment_count_slot(job, ((job->sample_index * job->targets->count +
+                                                    (size_t)entry->target_index) * 5) + 0) != 0) {
+                        return -1;
+                    }
+                    ++job->stats->unique;
+                    ++job->stats->exact;
+                }
+                return 0;
+            }
+            direct_hamming_record_hit(entry->target_index, entry->match_count, &exact_target,
+                                      &exact_ambiguous);
+        }
+    }
+
+    if (job->k == 0) {
+        ++job->stats->unmatched;
+        return 0;
+    }
+
+    if (exact_target >= 0) {
+        if (exact_ambiguous) {
+            ++job->stats->ambiguous;
+        } else {
+            if (increment_count_slot(job, ((job->sample_index * job->targets->count + (size_t)exact_target) * 5) + 0) != 0) {
+                return -1;
+            }
+            ++job->stats->unique;
+            ++job->stats->exact;
+        }
+        return 0;
+    }
+
+    int mismatch_target = -1;
+    int mismatch_ambiguous = 0;
+    if (job->k == 1) {
+        if (invalid_count == 0) {
+            if (job->hlookup->seed_ready) {
+                uint64_t seed0 = code_segment_local(code, 0, job->hlookup->seed0_len);
+                uint64_t seed1 = code_segment_local(code, job->hlookup->seed0_len,
+                                                    job->hlookup->target_len - job->hlookup->seed0_len);
+                direct_hamming_visit_seed(job, 0, seed0, code, &mismatch_target, &mismatch_ambiguous);
+                direct_hamming_visit_seed(job, 1, seed1, code, &mismatch_target, &mismatch_ambiguous);
+            } else {
+                const hamming_lookup_entry *entry =
+                        hamming_lookup_find(job->hlookup->mismatch, job->hlookup->mismatch_cap, code);
+                if (entry != NULL) {
+                    job->stats->candidates_considered += (unsigned long long)entry->match_count;
+                    job->stats->candidates_verified += (unsigned long long)entry->match_count;
+                    direct_hamming_record_hit(entry->target_index, entry->match_count, &mismatch_target,
+                                              &mismatch_ambiguous);
+                }
+            }
+        } else if (invalid_count == 1) {
+            uint64_t shift = (uint64_t)2 * bad_position;
+            uint64_t mask = 3ULL << shift;
+            for (uint64_t b = 0; b < 4; ++b) {
+                uint64_t patched = (code & ~mask) | (b << shift);
+                const hamming_lookup_entry *entry =
+                        hamming_lookup_find(job->hlookup->exact, job->hlookup->exact_cap, patched);
+                if (entry == NULL) continue;
+                job->stats->candidates_considered += (unsigned long long)entry->match_count;
+                job->stats->candidates_verified += (unsigned long long)entry->match_count;
+                direct_hamming_record_hit(entry->target_index, entry->match_count, &mismatch_target,
+                                          &mismatch_ambiguous);
+            }
+        }
+    }
+
+    if (mismatch_target >= 0) {
+        if (mismatch_ambiguous) {
+            ++job->stats->ambiguous;
+        } else {
+            if (increment_count_slot(job, ((job->sample_index * job->targets->count + (size_t)mismatch_target) * 5) + 1) != 0) {
+                return -1;
+            }
+            ++job->stats->unique;
+            ++job->stats->corrected;
+        }
+    } else {
+        ++job->stats->unmatched;
+    }
+    return 0;
+}
+
 static int direct_hamming_count_seq(count_sample_job *job, const char *seq, size_t seq_len) {
     if (job->hlookup == NULL || !job->hlookup->ready) return 0;
     if (job->hlookup->guide_counter_compatible) return guide_counter_count_seq(job, seq, seq_len);
+    if (job->anchors.enabled) return direct_hamming_count_seq_anchored(job, seq, seq_len);
     ++job->stats->total;
     count_progress_tick(job->progress);
 
@@ -4911,8 +5258,169 @@ static int count_sample_worker_metal_hamming(count_sample_job *job) {
     return rc;
 }
 
+static int count_sample_sequence_anchored(count_sample_job *job, const char *seq, size_t seq_len, const char *qual,
+                                          const char *read_id) {
+    char observed[8192];
+    qdaln_match_result result = {-1, -1, -1, 0, QDALN_MATCH_INVALID};
+    qdaln_index_stats istats = {0, 0};
+    observed[0] = '\0';
+    ++job->stats->total;
+    count_progress_tick(job->progress);
+
+    size_t extract_start = 0;
+    size_t extract_len = 0;
+    size_t downstream_end = 0;
+    if (!resolve_read_anchor(&job->anchors, seq, seq_len, job->target_len, job->indel_window, job->metric,
+                             &extract_start, &extract_len, &downstream_end)) {
+        ++job->stats->invalid;
+        ++job->stats->anchor_miss;
+        const char *id = read_id == NULL ? "" : read_id;
+        if (job->assignments != NULL) {
+            write_assignment_like_row(job->assignments, job->targets, job->sample_label, id, observed, result,
+                                      "anchor_miss");
+        }
+        if (job->unmatched_out != NULL) {
+            write_assignment_like_row(job->unmatched_out, job->targets, job->sample_label, id, observed, result,
+                                      "anchor_miss");
+        }
+        return 0;
+    }
+
+    int best_exact_shortcut = (job->k == 1 || job->k == 2) &&
+            job->assignment_policy == AMBIGUITY_POLICY_BEST && job->assignments == NULL &&
+            job->ambiguous_out == NULL && job->unmatched_out == NULL;
+    int handled = 0;
+    size_t offset_item = extract_start;
+    offset_list single_offset = {&offset_item, 1, 1};
+    size_t qual_target_len = job->target_len;
+    size_t qual_indel_window = job->indel_window;
+
+    if (job->anchors.upstream != NULL && job->anchors.downstream != NULL &&
+        job->metric == COUNT_METRIC_LEVENSHTEIN && job->indel_window != 0) {
+        if (assign_count_window(job->index, seq, seq_len, extract_start, extract_len, job->k, job->metric, 0,
+                                &result, &istats, observed, sizeof(observed), best_exact_shortcut) != 0) {
+            return -1;
+        }
+        qual_target_len = extract_len;
+        qual_indel_window = 0;
+        handled = 1;
+    } else if (job->anchors.upstream == NULL && job->anchors.downstream != NULL &&
+               job->metric == COUNT_METRIC_LEVENSHTEIN && job->indel_window != 0) {
+        size_t min_len = job->target_len > job->indel_window ? job->target_len - job->indel_window : 1;
+        size_t max_len = job->target_len + job->indel_window;
+        match_merge_state merge;
+        merge_state_init(&merge);
+        int rc = 0;
+        for (size_t step = 0; step <= 2 * (max_len - min_len) && rc == 0; ++step) {
+            size_t len = window_len_for_step(job->target_len, min_len, max_len, step);
+            if (len == SIZE_MAX || len > downstream_end) continue;
+            size_t win_start = downstream_end - len;
+            qdaln_match_result r = {-1, -1, -1, 0, QDALN_MATCH_INVALID};
+            qdaln_index_stats s = {0, 0};
+            char candidate[8192];
+            if (assign_count_window(job->index, seq, seq_len, win_start, len, job->k, job->metric, 0,
+                                    &r, &s, candidate, sizeof(candidate), best_exact_shortcut) != 0) {
+                rc = -1;
+                break;
+            }
+            istats.candidates_considered += s.candidates_considered;
+            istats.candidates_verified += s.candidates_verified;
+            rc = merge_state_add_result(&merge, observed, sizeof(observed), candidate, r);
+        }
+        merge_state_finish(&merge, &result);
+        merge_state_free(&merge);
+        if (rc != 0) return -1;
+        size_t obs_len = strlen(observed);
+        if (obs_len <= downstream_end) {
+            offset_item = downstream_end - obs_len;
+            qual_target_len = obs_len;
+            qual_indel_window = 0;
+        }
+        handled = 1;
+    } else {
+        if (job->metric == COUNT_METRIC_LEVENSHTEIN && job->k == 1 && job->indel_window == 1 &&
+            job->levlookup != NULL && job->levlookup->ready) {
+            int lookup_rc = assign_levenshtein1_lookup_offset(job->levlookup, seq, seq_len, extract_start, &result,
+                                                              &istats, observed, sizeof(observed));
+            if (lookup_rc < 0) return -1;
+            handled = lookup_rc;
+        }
+        if (!handled && job->metric == COUNT_METRIC_HAMMING && job->indel_window == 0 &&
+            job->hlookup != NULL && job->hlookup->ready) {
+            int exact_merge = job->assignment_policy == AMBIGUITY_POLICY_RADIUS ||
+                              job->assignments != NULL || job->ambiguous_out != NULL ||
+                              job->unmatched_out != NULL;
+            int lookup_rc = assign_hamming_lookup_offsets(job->hlookup, seq, seq_len, &single_offset, 0,
+                                                          job->k, &result, &istats, observed, sizeof(observed),
+                                                          exact_merge);
+            if (lookup_rc < 0) return -1;
+            handled = lookup_rc;
+        }
+        if (!handled &&
+            assign_count_offsets(job->index, seq, seq_len, &single_offset, 0, job->target_len, job->k,
+                                 job->metric, job->indel_window, &result, &istats, observed,
+                                 sizeof(observed), best_exact_shortcut) != 0) {
+            return -1;
+        }
+    }
+
+    apply_ambiguity_policy(&result, job->assignment_policy);
+    if (result.status != QDALN_MATCH_INVALID) {
+        job->stats->candidates_considered += (unsigned long long)istats.candidates_considered;
+        job->stats->candidates_verified += (unsigned long long)istats.candidates_verified;
+    }
+
+    const char *correction = "invalid";
+    int quality_rejected = 0;
+    if (result.status == QDALN_MATCH_UNIQUE && result.target_index >= 0 && result.best_distance > 0) {
+        seq_record *target = &job->targets->records[result.target_index];
+        if (!quality_allows_unique_correction(seq, seq_len, qual, &single_offset, 0, qual_target_len,
+                                              job->metric, qual_indel_window, job->k, observed, target, result,
+                                              job->max_correction_qual)) {
+            result = (qdaln_match_result){-1, -1, -1, 0, QDALN_MATCH_NONE};
+            quality_rejected = 1;
+        }
+    }
+    if (result.status == QDALN_MATCH_UNIQUE && result.target_index >= 0) {
+        seq_record *target = &job->targets->records[result.target_index];
+        int kind = correction_kind(observed, strlen(observed), target->seq, target->len, result.best_distance);
+        size_t slot = ((job->sample_index * job->targets->count + (size_t)result.target_index) * 5) + (size_t)kind;
+        if (increment_count_slot(job, slot) != 0) return -1;
+        ++job->stats->unique;
+        if (result.best_distance == 0) ++job->stats->exact;
+        else ++job->stats->corrected;
+        correction = correction_name(kind);
+    } else if (result.status == QDALN_MATCH_AMBIGUOUS) {
+        ++job->stats->ambiguous;
+        correction = "ambiguous";
+    } else if (result.status == QDALN_MATCH_NONE) {
+        ++job->stats->unmatched;
+        correction = quality_rejected ? "quality_rejected" : "none";
+    } else {
+        ++job->stats->invalid;
+    }
+
+    const char *id = read_id == NULL ? "" : read_id;
+    if (job->assignments != NULL &&
+        (result.status != QDALN_MATCH_AMBIGUOUS || strcmp(job->ambiguous_policy, "report") == 0)) {
+        write_assignment_like_row(job->assignments, job->targets, job->sample_label, id, observed, result,
+                                  correction);
+    }
+    if (job->ambiguous_out != NULL && result.status == QDALN_MATCH_AMBIGUOUS) {
+        write_assignment_like_row(job->ambiguous_out, job->targets, job->sample_label, id, observed, result,
+                                  correction);
+    }
+    if (job->unmatched_out != NULL &&
+        (result.status == QDALN_MATCH_NONE || result.status == QDALN_MATCH_INVALID)) {
+        write_assignment_like_row(job->unmatched_out, job->targets, job->sample_label, id, observed, result,
+                                  correction);
+    }
+    return 0;
+}
+
 static int count_sample_sequence(count_sample_job *job, const char *seq, size_t seq_len, const char *qual,
                                  const char *read_id) {
+    if (job->anchors.enabled) return count_sample_sequence_anchored(job, seq, seq_len, qual, read_id);
     char observed[8192];
     qdaln_match_result result = {-1, -1, -1, 0, QDALN_MATCH_INVALID};
     qdaln_index_stats istats = {0, 0};
@@ -5040,6 +5548,7 @@ typedef struct count_samples_args {
     size_t effective_read_threads;
     size_t read_threads_remainder;
     int max_correction_qual;
+    anchor_config anchors;
     size_t sample_threads;
     count_progress *progress_by_sample;
 } count_samples_args;
@@ -5092,7 +5601,7 @@ static void *sample_queue_worker(void *arg) {
             NULL, NULL, NULL, args->ambiguous_policy, args->assignment_policy, args->direct_hamming_counts,
             args->metal_hamming_counts, args->metal_target_codes, args->fused_offset_detection, args->target_start,
             args->auto_offset, args->auto_offset_sample, args->offsets_mode, args->offset_min_fraction,
-            warg->read_threads, args->max_correction_qual, 1, NULL,
+            warg->read_threads, args->max_correction_qual, args->anchors, 1, NULL,
             args->progress_by_sample != NULL ? &args->progress_by_sample[sample] : NULL};
         count_sample_worker(&job);
         if (job.rc != 0) {
@@ -5121,7 +5630,7 @@ static int run_count_samples_phase(const count_samples_args *args) {
                 args->assignment_policy, args->direct_hamming_counts, args->metal_hamming_counts,
                 args->metal_target_codes, args->fused_offset_detection, args->target_start, args->auto_offset,
                 args->auto_offset_sample, args->offsets_mode, args->offset_min_fraction, args->effective_read_threads,
-                args->max_correction_qual, 1, NULL,
+                args->max_correction_qual, args->anchors, 1, NULL,
                 args->progress_by_sample != NULL ? &args->progress_by_sample[sample] : NULL};
             count_sample_worker(&job);
             if (job.rc != 0) return job.rc;
@@ -5535,9 +6044,17 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     size_t target_len = 0;
     size_t indel_window = 0;
     size_t auto_offset = 0;
+    int has_auto_offset = 0;
     size_t auto_offset_sample = 1000;
     offset_mode offsets_mode = OFFSET_MODE_BEST;
     double offset_min_fraction = 0.005;
+    const char *upstream_anchor_raw = NULL;
+    const char *downstream_anchor_raw = NULL;
+    char upstream_anchor_buf[257];
+    char downstream_anchor_buf[257];
+    anchor_config anchors = {0};
+    int has_anchor_search_start = 0;
+    int has_anchor_max_mismatches = 0;
     size_t threads = 0;
     int max_correction_qual = -1;
     int k = -1;
@@ -5616,6 +6133,29 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
                 usage(argv0);
                 goto fail_args;
             }
+            has_auto_offset = 1;
+        } else if (strcmp(arg, "--upstream-anchor") == 0 && i < argc) {
+            upstream_anchor_raw = argv[i++];
+        } else if (strcmp(arg, "--downstream-anchor") == 0 && i < argc) {
+            downstream_anchor_raw = argv[i++];
+        } else if (strcmp(arg, "--anchor-search-start") == 0 && i < argc) {
+            if (parse_size_value(argv[i++], &anchors.search_start) != 0) {
+                fprintf(stderr, "--anchor-search-start must be a non-negative integer\n");
+                goto fail_args;
+            }
+            has_anchor_search_start = 1;
+        } else if (strcmp(arg, "--anchor-search-end") == 0 && i < argc) {
+            if (parse_size_value(argv[i++], &anchors.search_end) != 0) {
+                fprintf(stderr, "--anchor-search-end must be a non-negative integer\n");
+                goto fail_args;
+            }
+            anchors.has_search_end = 1;
+        } else if (strcmp(arg, "--anchor-max-mismatches") == 0 && i < argc) {
+            if (parse_size_value(argv[i++], &anchors.max_mismatches) != 0) {
+                fprintf(stderr, "--anchor-max-mismatches must be a non-negative integer\n");
+                goto fail_args;
+            }
+            has_anchor_max_mismatches = 1;
         } else if (strcmp(arg, "--auto-offset-sample") == 0 && i < argc) {
             if (parse_size_value(argv[i++], &auto_offset_sample) != 0 || auto_offset_sample == 0) {
                 usage(argv0);
@@ -5731,6 +6271,36 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     }
     if (auto_offset > MAX_AUTO_OFFSET) {
         fprintf(stderr, "--auto-offset must be <= %d\n", MAX_AUTO_OFFSET);
+        goto fail_args;
+    }
+    if (upstream_anchor_raw != NULL) {
+        if (parse_anchor_sequence(upstream_anchor_raw, upstream_anchor_buf, sizeof(upstream_anchor_buf),
+                                  &anchors.upstream_len) != 0) {
+            fprintf(stderr, "--upstream-anchor must be a non-empty A/C/G/T sequence (max 256 bp)\n");
+            goto fail_args;
+        }
+        anchors.upstream = upstream_anchor_buf;
+        anchors.enabled = 1;
+    }
+    if (downstream_anchor_raw != NULL) {
+        if (parse_anchor_sequence(downstream_anchor_raw, downstream_anchor_buf, sizeof(downstream_anchor_buf),
+                                  &anchors.downstream_len) != 0) {
+            fprintf(stderr, "--downstream-anchor must be a non-empty A/C/G/T sequence (max 256 bp)\n");
+            goto fail_args;
+        }
+        anchors.downstream = downstream_anchor_buf;
+        anchors.enabled = 1;
+    }
+    if (!anchors.enabled && (has_anchor_search_start || anchors.has_search_end || has_anchor_max_mismatches)) {
+        fprintf(stderr, "--anchor-search-start, --anchor-search-end, and --anchor-max-mismatches require --upstream-anchor or --downstream-anchor\n");
+        goto fail_args;
+    }
+    if (anchors.enabled && anchors.has_search_end && anchors.search_end < anchors.search_start) {
+        fprintf(stderr, "--anchor-search-end must be >= --anchor-search-start\n");
+        goto fail_args;
+    }
+    if (anchors.enabled && (auto_offset != 0 || has_auto_offset)) {
+        fprintf(stderr, "--upstream-anchor/--downstream-anchor cannot be combined with --auto-offset\n");
         goto fail_args;
     }
     if (metric == COUNT_METRIC_HAMMING && indel_window != 0) {
@@ -5855,7 +6425,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
             count_only, max_correction_qual, metric, indel_window, k, target_len, hamming_strategy);
     if (guide_counter_compatible) hamming_lookup_eligible = 1;
     int direct_hamming_counts = hamming_direct_worker_eligible(hamming_lookup_eligible, assignment_policy, k);
-    int may_use_metal = backend_mode == COUNT_BACKEND_METAL && hamming_lookup_eligible && qdmetal_available() &&
+    int may_use_metal = !anchors.enabled && backend_mode == COUNT_BACKEND_METAL && hamming_lookup_eligible && qdmetal_available() &&
             (k == 0 || assignment_policy == AMBIGUITY_POLICY_BEST);
     if (direct_hamming_counts) {
         phase_start_seconds = seconds_now();
@@ -6043,9 +6613,10 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     for (size_t sample = 0; sample < reads.count; ++sample) {
         if (selected_offsets[sample].count > max_selected_offsets) max_selected_offsets = selected_offsets[sample].count;
     }
-    int direct_levenshtein_counts = levenshtein1_lookup_counts_eligible(
-            count_only, max_correction_qual, metric, indel_window, k, target_len, max_selected_offsets,
-            assignments, ambiguous_out, unmatched_out, assignment_policy);
+    int direct_levenshtein_counts = (!anchors.enabled || anchors.downstream == NULL) &&
+            levenshtein1_lookup_counts_eligible(
+                count_only, max_correction_qual, metric, indel_window, k, target_len, max_selected_offsets,
+                assignments, ambiguous_out, unmatched_out, assignment_policy);
     if (direct_levenshtein_counts) {
         phase_start_seconds = seconds_now();
         int lookup_rc = build_levenshtein1_lookup(active_targets, target_len, &levlookup);
@@ -6060,7 +6631,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
             direct_levenshtein_counts = 0;
         }
     }
-    if (metal_hamming_count_eligible(backend_mode, hamming_lookup_eligible, assignment_policy, k,
+    if (!anchors.enabled && metal_hamming_count_eligible(backend_mode, hamming_lookup_eligible, assignment_policy, k,
                                      max_selected_offsets, fused_offset_detection)) {
         int pack_rc = build_packed_target_codes(active_targets, target_len, &metal_target_codes);
         if (pack_rc == 1) {
@@ -6075,6 +6646,13 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
                     "Metal backend requires packable A/C/G/T targets, count-only output, single offset, and "
                     "best-distance policy for k=1\n");
             goto done;
+        }
+    } else if (anchors.enabled && backend_mode == COUNT_BACKEND_METAL) {
+        fprintf(stderr,
+                "dotmatch: note: flanking-anchor extraction is not supported on gpu-metal-experimental; "
+                "falling back to CPU counting path\n");
+        if (direct_hamming_counts && !fused_offset_detection && max_selected_offsets <= 1) {
+            count_engine = "hamming_lookup_direct_single_offset";
         }
     } else if (backend_mode == COUNT_BACKEND_METAL) {
         fprintf(stderr,
@@ -6136,7 +6714,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
         indel_window, counts, stats_by_sample, assignments, ambiguous_out, unmatched_out, ambiguous_policy,
         assignment_policy, direct_hamming_counts, metal_hamming_counts, metal_target_codes, fused_offset_detection,
         target_start, auto_offset, auto_offset_sample, offsets_mode, offset_min_fraction, effective_read_threads,
-        read_threads_remainder, max_correction_qual, sample_threads, progress_by_sample};
+        read_threads_remainder, max_correction_qual, anchors, sample_threads, progress_by_sample};
     if (run_count_samples_phase(&sample_args) != 0) goto done;
 
     if (metal_validate && metal_hamming_counts) {
@@ -6198,7 +6776,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
         memcpy(stats_by_sample, metal_stats_snapshot, reads.count * sizeof(count_stats));
         free(metal_counts_snapshot);
         free(metal_stats_snapshot);
-    } else if (metal_validate && backend_mode == COUNT_BACKEND_METAL) {
+    } else if (metal_validate && backend_mode == COUNT_BACKEND_METAL && !anchors.enabled) {
         fprintf(stderr, "dotmatch: --metal-validate requires an active Metal counting backend for this workload\n");
         goto done;
     }
@@ -6286,7 +6864,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
             fprintf(stderr, "failed to open sample QC output\n");
             goto done;
         }
-        fprintf(qc, "sample_id\tfastq\ttotal_reads\tvalid_extracted_reads\tassigned_reads\texact_reads\tk1_rescued_reads\tk1_sub_reads\tk1_ins_reads\tk1_del_reads\tambiguous_reads\tno_match_reads\tinvalid_reads\tassignment_rate\texact_rate\trescue_rate\tambiguous_rate\tno_match_rate\ttargets_observed\tzero_count_targets\tgini_index\ttop_1pct_read_fraction\tcandidates_verified\n");
+        fprintf(qc, "sample_id\tfastq\ttotal_reads\tvalid_extracted_reads\tassigned_reads\texact_reads\tk1_rescued_reads\tk1_sub_reads\tk1_ins_reads\tk1_del_reads\tambiguous_reads\tno_match_reads\tinvalid_reads\tassignment_rate\texact_rate\trescue_rate\tambiguous_rate\tno_match_rate\ttargets_observed\tzero_count_targets\tgini_index\ttop_1pct_read_fraction\tcandidates_verified\tanchor_miss_reads\n");
         for (size_t sample = 0; sample < reads.count; ++sample) {
             unsigned long long *target_totals = (unsigned long long *)calloc(targets.count == 0 ? 1 : targets.count, sizeof(unsigned long long));
             if (target_totals == NULL) {
@@ -6312,7 +6890,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
             count_stats *s = &stats_by_sample[sample];
             unsigned long long valid = s->total >= s->invalid ? s->total - s->invalid : 0;
             double valid_denom = valid == 0 ? 1.0 : (double)valid;
-            fprintf(qc, "%s\t%s\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%.8f\t%.8f\t%.8f\t%.8f\t%.8f\t%llu\t%llu\t%.8f\t%.8f\t%llu\n",
+            fprintf(qc, "%s\t%s\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%.8f\t%.8f\t%.8f\t%.8f\t%.8f\t%llu\t%llu\t%.8f\t%.8f\t%llu\t%llu\n",
                     labels.items[sample], reads.items[sample], s->total, valid, s->unique, s->exact, s->corrected,
                     sub, ins, del, s->ambiguous, s->unmatched, s->invalid,
                     (double)s->unique / valid_denom, (double)s->exact / valid_denom, (double)s->corrected / valid_denom,
@@ -6320,7 +6898,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
                     observed_targets, (unsigned long long)(targets.count - observed_targets),
                     gini_from_counts(target_totals, targets.count),
                     top_fraction_from_counts(target_totals, targets.count, 0.01),
-                    s->candidates_verified);
+                    s->candidates_verified, s->anchor_miss);
             free(target_totals);
         }
         if (close_output_file(qc) != 0) goto done;
@@ -6342,9 +6920,29 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
             fprintf(summary, "null");
         }
         fprintf(summary,
-                ",\n  \"indel_window\": %zu,\n  \"reverse_complement\": %s,\n  \"target_start\": %zu,\n  \"auto_offset\": %zu,\n  \"offset_mode\": \"%s\",\n  \"offset_min_fraction\": %.17g,\n  \"offset_detection_strategy\": \"%s\",\n  \"backend_requested\": \"%s\",\n  \"backend_effective\": \"%s\",\n  \"metal_device\": ",
+                ",\n  \"indel_window\": %zu,\n  \"reverse_complement\": %s,\n  \"target_start\": %zu,\n  \"auto_offset\": %zu,\n  \"offset_mode\": \"%s\",\n  \"offset_min_fraction\": %.17g,\n  \"offset_detection_strategy\": \"%s\",\n  \"upstream_anchor\": ",
                 indel_window, reverse_complement ? "true" : "false", target_start, auto_offset, offset_mode_name(offsets_mode), offset_min_fraction,
-                offset_detection_strategy, count_backend_mode_name(backend_mode), backend_effective);
+                offset_detection_strategy);
+        if (anchors.upstream != NULL) {
+            fprintf(summary, "\"%s\"", anchors.upstream);
+        } else {
+            fprintf(summary, "null");
+        }
+        fprintf(summary, ",\n  \"downstream_anchor\": ");
+        if (anchors.downstream != NULL) {
+            fprintf(summary, "\"%s\"", anchors.downstream);
+        } else {
+            fprintf(summary, "null");
+        }
+        fprintf(summary, ",\n  \"anchor_search_start\": %zu,\n  \"anchor_search_end\": ", anchors.search_start);
+        if (anchors.has_search_end) {
+            fprintf(summary, "%zu", anchors.search_end);
+        } else {
+            fprintf(summary, "null");
+        }
+        fprintf(summary,
+                ",\n  \"anchor_max_mismatches\": %zu,\n  \"backend_requested\": \"%s\",\n  \"backend_effective\": \"%s\",\n  \"metal_device\": ",
+                anchors.max_mismatches, count_backend_mode_name(backend_mode), backend_effective);
         if (metal_hamming_counts && qdmetal_device_name() != NULL) {
             fprintf(summary, "\"%s\"", qdmetal_device_name());
         } else {
@@ -6386,10 +6984,10 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
                 fprintf(summary, "%zu", selected_offsets[sample].items[oi]);
             }
             fprintf(summary,
-                    "], \"total_reads\": %llu, \"assigned_unique\": %llu, \"assigned_exact\": %llu, \"assigned_corrected\": %llu, \"k1_rescued_reads\": %llu, \"percent_rescued_by_k1\": %.6f, \"ambiguous\": %llu, \"percent_ambiguous\": %.6f, \"unmatched\": %llu, \"percent_unmatched\": %.6f, \"invalid\": %llu, \"library_covered_targets\": %llu, \"library_coverage_fraction\": %.6f, \"top_target_id\": \"%s\", \"top_target_count\": %llu, \"candidates_considered\": %llu, \"candidates_verified\": %llu}%s\n",
+                    "], \"total_reads\": %llu, \"assigned_unique\": %llu, \"assigned_exact\": %llu, \"assigned_corrected\": %llu, \"k1_rescued_reads\": %llu, \"percent_rescued_by_k1\": %.6f, \"ambiguous\": %llu, \"percent_ambiguous\": %.6f, \"unmatched\": %llu, \"percent_unmatched\": %.6f, \"invalid\": %llu, \"anchor_miss_reads\": %llu, \"library_covered_targets\": %llu, \"library_coverage_fraction\": %.6f, \"top_target_id\": \"%s\", \"top_target_count\": %llu, \"candidates_considered\": %llu, \"candidates_verified\": %llu}%s\n",
                     s->total, s->unique, s->exact, s->corrected,
                     s->corrected, rescued_percent, s->ambiguous, ambiguous_percent, s->unmatched, unmatched_percent,
-                    s->invalid,
+                    s->invalid, s->anchor_miss,
                     covered, targets.count == 0 ? 0.0 : (double)covered / (double)targets.count,
                     targets.count == 0 ? "" : targets.records[top_target].id, top_count, s->candidates_considered,
                     s->candidates_verified, sample + 1 == reads.count ? "" : ",");

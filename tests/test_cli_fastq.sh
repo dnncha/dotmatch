@@ -2885,6 +2885,213 @@ for prefix in ("mt_single", "mt_skew4", "mt_skew2"):
                 raise SystemExit(f"QC summary mismatch for {prefix}_{metric} t={t}:\n{cur}\n!=\n{base}")
 PY
 
+"$DOTMATCH_BIN" count --help > "$TMPDIR/count_help.txt"
+"$DOTMATCH_BIN" crispr-count --help > "$TMPDIR/crispr_count_help.txt"
+for help_file in "$TMPDIR/count_help.txt" "$TMPDIR/crispr_count_help.txt"; do
+  grep -- '--upstream-anchor' "$help_file" >/dev/null
+  grep -- '--downstream-anchor' "$help_file" >/dev/null
+  grep -- '--anchor-search-start' "$help_file" >/dev/null
+  grep -- '--anchor-search-end' "$help_file" >/dev/null
+  grep -- '--anchor-max-mismatches' "$help_file" >/dev/null
+done
+
+cat > "$TMPDIR/anchor_guides.tsv" <<'ANCHORGUIDES'
+sgRNA	sequence	Gene
+g1	AAAAAAAAAAAAAAAAAAAA	GENE1
+g2	CCCCCCCCCCCCCCCCCCCC	GENE2
+g3	GGGGGGGGGGGGGGGGGGGG	GENE3
+ANCHORGUIDES
+
+python3 - "$TMPDIR" <<'PY'
+import pathlib, sys
+
+tmp = pathlib.Path(sys.argv[1])
+g1 = "A" * 20
+g2 = "C" * 20
+g2_sub1 = "C" * 10 + "T" + "C" * 9
+g3 = "G" * 20
+g3_del1 = "G" * 19
+up = "CACCG"
+up_mm1 = "CACTG"
+down = "GTTTTAGAGCTA"
+down_mm1 = "GTTTCAGAGCTA"
+
+# Staggered upstream reads (prefix at positions 11, 15, 19, plus out-of-range pos 5, missing, ambiguous)
+upstream_reads = [
+    ("u_pos11", "T" * 11 + up + g1 + down),
+    ("u_pos15_k1", "T" * 15 + up + g2_sub1 + down),
+    ("u_pos19", "T" * 19 + up + g3 + down),
+    ("u_out_of_range", "T" * 5 + up + g1 + down),
+    ("u_missing", "T" * 12 + "TTTTT" + g1 + down),
+    ("u_ambig", "T" * 11 + up + "T" + up + g1 + down),
+]
+with (tmp / "anchor_upstream.fastq").open("w", encoding="utf-8") as fh:
+    for rid, seq in upstream_reads:
+        fh.write(f"@{rid}\n{seq}\n+\n{'I' * len(seq)}\n")
+
+# Downstream-only reads (including 1-bp deletion for indel-window test)
+downstream_reads = [
+    ("d_exact1", "T" * 10 + g1 + down + "TT"),
+    ("d_exact2", "T" * 14 + g2 + down + "TT"),
+    ("d_del1", "T" * 12 + g3_del1 + down + "TT"),
+    ("d_missing", "T" * 12 + g1 + "AAAAAAAAAAAA"),
+]
+with (tmp / "anchor_downstream.fastq").open("w", encoding="utf-8") as fh:
+    for rid, seq in downstream_reads:
+        fh.write(f"@{rid}\n{seq}\n+\n{'I' * len(seq)}\n")
+
+# Paired-anchor reads (exact, 1-mm in both anchors, wrong insert len, missing downstream, ambiguous)
+paired_reads = [
+    ("p_exact", "T" * 11 + up + g1 + down + "TT"),
+    ("p_both_mm1", "T" * 14 + up_mm1 + g2 + down_mm1 + "TT"),
+    ("p_del1", "T" * 12 + up + g3_del1 + down + "TT"),
+    ("p_missing_ds", "T" * 12 + up + g1 + "AAAAAAAAAAAA"),
+    ("p_ambig", "T" * 11 + up + g1 + down + up + g2 + down),
+]
+with (tmp / "anchor_paired.fastq").open("w", encoding="utf-8") as fh:
+    for rid, seq in paired_reads:
+        fh.write(f"@{rid}\n{seq}\n+\n{'I' * len(seq)}\n")
+
+(tmp / "anchor_samples.tsv").write_text(
+    f"sample\tfastq\ns1\t{tmp / 'anchor_upstream.fastq'}\n",
+    encoding="utf-8",
+)
+PY
+
+# 1. Upstream-only staggered crispr-count across hamming/levenshtein and threads 1 vs 4
+for metric in hamming levenshtein; do
+  for t in 1 4; do
+    "$DOTMATCH_BIN" crispr-count \
+      --library "$TMPDIR/anchor_guides.tsv" \
+      --samples "$TMPDIR/anchor_samples.tsv" \
+      --upstream-anchor CACCG \
+      --anchor-search-start 10 \
+      --anchor-search-end 25 \
+      --guide-length 20 \
+      --k 1 \
+      --metric "$metric" \
+      --threads "$t" \
+      --out "$TMPDIR/anchor_up_${metric}_t${t}.tsv" \
+      --summary "$TMPDIR/anchor_up_${metric}_t${t}.json" \
+      --sample-qc "$TMPDIR/anchor_up_${metric}_t${t}.qc.tsv"
+  done
+  diff -u "$TMPDIR/anchor_up_${metric}_t1.tsv" "$TMPDIR/anchor_up_${metric}_t4.tsv"
+  diff -u "$TMPDIR/anchor_up_${metric}_t1.qc.tsv" "$TMPDIR/anchor_up_${metric}_t4.qc.tsv"
+done
+
+# 2. Downstream-only with levenshtein + indel-window 1
+"$DOTMATCH_BIN" count \
+  --targets "$TMPDIR/anchor_guides.tsv" \
+  --reads "$TMPDIR/anchor_downstream.fastq" \
+  --sample-label ds1 \
+  --downstream-anchor GTTTTAGAGCTA \
+  --target-length 20 \
+  --k 1 \
+  --metric levenshtein \
+  --indel-window 1 \
+  --out "$TMPDIR/anchor_ds_lev.tsv" \
+  --summary "$TMPDIR/anchor_ds_lev.json" \
+  --sample-qc "$TMPDIR/anchor_ds_lev.qc.tsv"
+
+# 3. Paired anchors with --anchor-max-mismatches 1 (hamming and levenshtein+indel-window)
+"$DOTMATCH_BIN" count \
+  --targets "$TMPDIR/anchor_guides.tsv" \
+  --reads "$TMPDIR/anchor_paired.fastq" \
+  --sample-label pair_ham \
+  --upstream-anchor CACCG \
+  --downstream-anchor GTTTTAGAGCTA \
+  --anchor-max-mismatches 1 \
+  --target-length 20 \
+  --k 1 \
+  --metric hamming \
+  --threads 1 \
+  --out "$TMPDIR/anchor_pair_ham.tsv" \
+  --summary "$TMPDIR/anchor_pair_ham.json" \
+  --sample-qc "$TMPDIR/anchor_pair_ham.qc.tsv" \
+  --assignments "$TMPDIR/anchor_pair_ham.assign.tsv"
+
+"$DOTMATCH_BIN" count \
+  --targets "$TMPDIR/anchor_guides.tsv" \
+  --reads "$TMPDIR/anchor_paired.fastq" \
+  --sample-label pair_lev \
+  --upstream-anchor CACCG \
+  --downstream-anchor GTTTTAGAGCTA \
+  --anchor-max-mismatches 1 \
+  --target-length 20 \
+  --k 1 \
+  --metric levenshtein \
+  --indel-window 1 \
+  --threads 1 \
+  --out "$TMPDIR/anchor_pair_lev.tsv" \
+  --summary "$TMPDIR/anchor_pair_lev.json" \
+  --sample-qc "$TMPDIR/anchor_pair_lev.qc.tsv"
+
+# 4. Metal backend fallback to CPU with clear diagnostic note
+"$DOTMATCH_BIN" count \
+  --targets "$TMPDIR/anchor_guides.tsv" \
+  --reads "$TMPDIR/anchor_upstream.fastq" \
+  --sample-label metal_fb \
+  --upstream-anchor CACCG \
+  --anchor-search-start 10 \
+  --anchor-search-end 25 \
+  --target-length 20 \
+  --k 1 \
+  --metric hamming \
+  --backend gpu-metal-experimental \
+  --metal-validate \
+  --out "$TMPDIR/anchor_metal_fb.tsv" \
+  --summary "$TMPDIR/anchor_metal_fb.json" 2> "$TMPDIR/anchor_metal_fb.err"
+grep 'falling back to CPU' "$TMPDIR/anchor_metal_fb.err" >/dev/null
+
+# 5. CLI validation errors for conflicting/invalid anchor options
+if "$DOTMATCH_BIN" count \
+  --targets "$TMPDIR/anchor_guides.tsv" \
+  --reads "$TMPDIR/anchor_upstream.fastq" \
+  --upstream-anchor CACCG \
+  --auto-offset 2 \
+  --target-length 20 \
+  --k 1 \
+  --out "$TMPDIR/anchor_err1.tsv" 2> "$TMPDIR/anchor_err1.err"; then
+  echo "anchors + --auto-offset must fail" >&2
+  exit 1
+fi
+grep 'cannot be combined with --auto-offset' "$TMPDIR/anchor_err1.err" >/dev/null
+
+if "$DOTMATCH_BIN" count \
+  --targets "$TMPDIR/anchor_guides.tsv" \
+  --reads "$TMPDIR/anchor_upstream.fastq" \
+  --upstream-anchor CACCG \
+  --anchor-search-start 20 \
+  --anchor-search-end 10 \
+  --target-length 20 \
+  --k 1 \
+  --out "$TMPDIR/anchor_err2.tsv" 2> "$TMPDIR/anchor_err2.err"; then
+  echo "--anchor-search-end < --anchor-search-start must fail" >&2
+  exit 1
+fi
+
+if "$DOTMATCH_BIN" count \
+  --targets "$TMPDIR/anchor_guides.tsv" \
+  --reads "$TMPDIR/anchor_upstream.fastq" \
+  --anchor-max-mismatches 1 \
+  --target-length 20 \
+  --k 1 \
+  --out "$TMPDIR/anchor_err3.tsv" 2> "$TMPDIR/anchor_err3.err"; then
+  echo "--anchor-max-mismatches without anchor must fail" >&2
+  exit 1
+fi
+
+if "$DOTMATCH_BIN" count \
+  --targets "$TMPDIR/anchor_guides.tsv" \
+  --reads "$TMPDIR/anchor_upstream.fastq" \
+  --upstream-anchor CACNG \
+  --target-length 20 \
+  --k 1 \
+  --out "$TMPDIR/anchor_err4.tsv" 2> "$TMPDIR/anchor_err4.err"; then
+  echo "non-ACGT anchor must fail" >&2
+  exit 1
+fi
+
 cat > "$TMPDIR/rc_guides.tsv" <<'RCGUIDES'
 guide_id	sequence	gene
 g0	AACCGGTA	GENE0
@@ -2966,6 +3173,59 @@ python3 - "$TMPDIR" <<'PY'
 import csv, json, pathlib, sys
 
 tmp = pathlib.Path(sys.argv[1])
+
+for metric in ("hamming", "levenshtein"):
+    s1 = json.loads((tmp / f"anchor_up_{metric}_t1.json").read_text(encoding="utf-8"))
+    s4 = json.loads((tmp / f"anchor_up_{metric}_t4.json").read_text(encoding="utf-8"))
+    assert s1["upstream_anchor"] == "CACCG"
+    assert s1["downstream_anchor"] is None
+    assert s1["anchor_search_start"] == 10
+    assert s1["anchor_search_end"] == 25
+    assert s1["anchor_max_mismatches"] == 0
+    assert s1["samples"] == s4["samples"]
+    sample = s1["samples"][0]
+    assert sample["total_reads"] == 6
+    assert sample["assigned_unique"] == 3
+    assert sample["assigned_exact"] == 2
+    assert sample["assigned_corrected"] == 1
+    assert sample["invalid"] == 3
+    assert sample["anchor_miss_reads"] == 3
+    with (tmp / f"anchor_up_{metric}_t1.qc.tsv").open(encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    assert len(rows) == 1
+    assert rows[0]["invalid_reads"] == "3"
+    assert rows[0]["anchor_miss_reads"] == "3"
+
+ds_sum = json.loads((tmp / "anchor_ds_lev.json").read_text(encoding="utf-8"))
+assert ds_sum["downstream_anchor"] == "GTTTTAGAGCTA"
+assert ds_sum["samples"][0]["assigned_unique"] == 3
+assert ds_sum["samples"][0]["assigned_exact"] == 2
+assert ds_sum["samples"][0]["assigned_corrected"] == 1
+assert ds_sum["samples"][0]["invalid"] == 1
+assert ds_sum["samples"][0]["anchor_miss_reads"] == 1
+
+ph = json.loads((tmp / "anchor_pair_ham.json").read_text(encoding="utf-8"))
+assert ph["upstream_anchor"] == "CACCG"
+assert ph["downstream_anchor"] == "GTTTTAGAGCTA"
+assert ph["anchor_max_mismatches"] == 1
+assert ph["samples"][0]["assigned_unique"] == 2
+assert ph["samples"][0]["invalid"] == 3
+assert ph["samples"][0]["anchor_miss_reads"] == 3
+assign_text = (tmp / "anchor_pair_ham.assign.tsv").read_text(encoding="utf-8")
+assert "\tanchor_miss\n" in assign_text
+
+pl = json.loads((tmp / "anchor_pair_lev.json").read_text(encoding="utf-8"))
+assert pl["samples"][0]["assigned_unique"] == 3
+assert pl["samples"][0]["assigned_exact"] == 2
+assert pl["samples"][0]["assigned_corrected"] == 1
+assert pl["samples"][0]["invalid"] == 2
+assert pl["samples"][0]["anchor_miss_reads"] == 2
+
+mf = json.loads((tmp / "anchor_metal_fb.json").read_text(encoding="utf-8"))
+assert mf["backend_requested"] == "gpu-metal-experimental"
+assert mf["backend_effective"] == "cpu"
+assert mf["samples"][0]["assigned_unique"] == 3
+assert mf["samples"][0]["anchor_miss_reads"] == 3
 
 summary = json.loads((tmp / "rc_summary.json").read_text(encoding="utf-8"))
 assert summary["reverse_complement"] is True, summary
