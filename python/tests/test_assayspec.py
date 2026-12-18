@@ -2113,3 +2113,226 @@ def test_assay_approve_rejects_show_with_start(tmp_path: Path) -> None:
     assert rc.returncode == 2
     assert "--show cannot be combined with --start" in rc.stderr
     assert 'status = "draft"' in spec.read_text(encoding="utf-8")
+
+
+def test_assayspec_flanking_anchor_validation_and_compilation(tmp_path: Path) -> None:
+    from dotmatch.assayspec import AssaySpecError, compile_assay_plan, load_assay_spec
+
+    targets = tmp_path / "guides.tsv"
+    targets.write_text(
+        "sgRNA\tsequence\tGene\n"
+        "g1\tAAAAAAAAAAAAAAAAAAAA\tGENE1\n"
+        "g2\tCCCCCCCCCCCCCCCCCCCC\tGENE2\n",
+        encoding="utf-8",
+    )
+    fastq = tmp_path / "sample.fastq"
+    up = "CACCG"
+    down = "GTTTTAGAGCTA"
+    reads = [
+        ("r1", "T" * 11 + up + ("A" * 20) + down),
+        ("r2", "T" * 17 + "CACTG" + ("C" * 20) + "GTTTCAGAGCTA"),
+        ("r3", "T" * 12 + "TTTTT" + ("A" * 20) + down),
+    ]
+    fastq.write_text(
+        "".join(f"@{rid}\n{seq}\n+\n{'I' * len(seq)}\n" for rid, seq in reads),
+        encoding="utf-8",
+    )
+
+    spec = tmp_path / "anchored.toml"
+    spec.write_text(
+        f"""
+schema_version = 1
+mode = "count"
+assay_type = "crispr"
+targets = "{targets}"
+
+[[samples]]
+id = "s1"
+fastq = "{fastq}"
+
+[run]
+out_dir = "{tmp_path / 'out'}"
+threads = 2
+
+[extract]
+length = 20
+upstream_anchor = "CACCG"
+downstream_anchor = "GTTTTAGAGCTA"
+anchor_search_start = 10
+anchor_search_end = 25
+anchor_max_mismatches = 1
+
+[assignment]
+k = 1
+metric = "hamming"
+
+[reliability]
+fail_on_unsafe_targets = false
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    assay = load_assay_spec(spec)
+    plan = compile_assay_plan(assay)
+    run_step = next(step for step in plan.steps if step.name == "run")
+    assert "--guide-start" not in run_step.argv
+    assert "--target-start" not in run_step.argv
+    assert "--guide-length" in run_step.argv
+    assert "--upstream-anchor" in run_step.argv
+    assert "CACCG" in run_step.argv
+    assert "--downstream-anchor" in run_step.argv
+    assert "GTTTTAGAGCTA" in run_step.argv
+    assert "--anchor-search-start" in run_step.argv
+    assert "--anchor-search-end" in run_step.argv
+    assert "--anchor-max-mismatches" in run_step.argv
+    assert all(step.name != "validate" for step in plan.steps)
+
+    # Reject anchor + auto_offset conflict
+    bad_conflict = tmp_path / "bad_conflict.toml"
+    bad_conflict.write_text(
+        spec.read_text(encoding="utf-8").replace('metric = "hamming"', 'metric = "hamming"\nauto_offset = 2'),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssaySpecError, match="auto_offset"):
+        load_assay_spec(bad_conflict)
+
+    # Reject anchor_search_end < anchor_search_start
+    bad_range = tmp_path / "bad_range.toml"
+    bad_range.write_text(
+        spec.read_text(encoding="utf-8").replace("anchor_search_end = 25", "anchor_search_end = 5"),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssaySpecError, match="anchor_search_end"):
+        load_assay_spec(bad_range)
+
+    # Reject invalid anchor bases
+    bad_bases = tmp_path / "bad_bases.toml"
+    bad_bases.write_text(
+        spec.read_text(encoding="utf-8").replace('upstream_anchor = "CACCG"', 'upstream_anchor = "CACNG"'),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssaySpecError, match="A, C, G, or T"):
+        load_assay_spec(bad_bases)
+
+    # Reject anchor options without anchor sequence
+    bad_orphan = tmp_path / "bad_orphan.toml"
+    bad_orphan.write_text(
+        f"""
+schema_version = 1
+mode = "count"
+assay_type = "crispr"
+targets = "{targets}"
+
+[[samples]]
+id = "s1"
+fastq = "{fastq}"
+
+[run]
+out_dir = "{tmp_path / 'out_orphan'}"
+
+[extract]
+start = 0
+length = 20
+anchor_max_mismatches = 1
+""".lstrip(),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssaySpecError, match="require"):
+        load_assay_spec(bad_orphan)
+
+
+def test_assayspec_flanking_anchor_end_to_end_run(tmp_path: Path) -> None:
+    subprocess.run(["make", "dotmatch"], cwd=ROOT, check=True)
+
+    targets = tmp_path / "guides.tsv"
+    targets.write_text(
+        "sgRNA\tsequence\tGene\n"
+        "g1\tAAAAAAAAAAAAAAAAAAAA\tGENE1\n"
+        "g2\tCCCCCCCCCCCCCCCCCCCC\tGENE2\n",
+        encoding="utf-8",
+    )
+    fastq = tmp_path / "staggered.fastq"
+    up = "CACCG"
+    down = "GTTTTAGAGCTA"
+    reads = [
+        ("r1", "T" * 11 + up + ("A" * 20) + down),
+        ("r2", "T" * 15 + "CACTG" + ("C" * 20) + "GTTTCAGAGCTA"),
+        ("r3", "T" * 12 + "TTTTT" + ("A" * 20) + down),
+    ]
+    fastq.write_text(
+        "".join(f"@{rid}\n{seq}\n+\n{'I' * len(seq)}\n" for rid, seq in reads),
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "anchored_out"
+    spec = tmp_path / "anchored_run.toml"
+    spec.write_text(
+        f"""
+schema_version = 1
+mode = "count"
+assay_type = "crispr"
+targets = "{targets}"
+
+[[samples]]
+id = "s1"
+fastq = "{fastq}"
+
+[run]
+out_dir = "{out_dir}"
+threads = 2
+
+[extract]
+length = 20
+upstream_anchor = "CACCG"
+downstream_anchor = "GTTTTAGAGCTA"
+anchor_search_start = 10
+anchor_search_end = 25
+anchor_max_mismatches = 1
+
+[assignment]
+k = 1
+metric = "hamming"
+
+[backend]
+mode = "gpu-metal-experimental"
+
+[reliability]
+fail_on_unsafe_targets = false
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    rc = _run_cli(
+        ["assay", "run", str(spec)],
+        env={"DOTMATCH_NATIVE_CLI": str(ROOT / "dotmatch")},
+    )
+    assert rc.returncode == 0, rc.stderr
+
+    counts_text = (out_dir / "counts.mageck.tsv").read_text(encoding="utf-8")
+    assert "g1\tGENE1\t1\n" in counts_text
+    assert "g2\tGENE2\t1\n" in counts_text
+
+    summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["upstream_anchor"] == "CACCG"
+    assert summary["downstream_anchor"] == "GTTTTAGAGCTA"
+    assert summary["anchor_search_start"] == 10
+    assert summary["anchor_search_end"] == 25
+    assert summary["anchor_max_mismatches"] == 1
+    assert summary["backend_effective"] == "cpu"
+    assert summary["samples"][0]["assigned_unique"] == 2
+    assert summary["samples"][0]["invalid"] == 1
+    assert summary["samples"][0]["anchor_miss_reads"] == 1
+
+    qc_lines = (out_dir / "sample_qc.tsv").read_text(encoding="utf-8").splitlines()
+    qc_headers = qc_lines[0].split("\t")
+    qc_values = dict(zip(qc_headers, qc_lines[1].split("\t")))
+    assert qc_values["anchor_miss_reads"] == "1"
+    assert qc_values["invalid_reads"] == "1"
+
+    methods_text = (out_dir / "methods.md").read_text(encoding="utf-8")
+    assert "Flanking anchors:" in methods_text
+    assert "upstream `CACCG`" in methods_text
+    assert "downstream `GTTTTAGAGCTA`" in methods_text
+    assert "search range `10..25`" in methods_text
+    assert "max mismatches `1`" in methods_text
+
