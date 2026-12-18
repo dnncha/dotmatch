@@ -23,6 +23,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   portable-review:
     name: Portable review / ${{ matrix.os }} / ${{ matrix.browser }}
@@ -43,6 +47,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
+          cache: pip
+          cache-dependency-path: .github/workflows/sensitivity-review.yml
       - uses: actions/setup-node@v7
         with:
           node-version: '22'

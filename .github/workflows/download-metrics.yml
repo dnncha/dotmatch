@@ -12,6 +12,7 @@ jobs:
   refresh:
     name: Refresh public download metrics
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
