@@ -2,18 +2,16 @@ from __future__ import annotations
 
 import argparse
 import csv
-import glob
 import gzip
 import html
 import json
 import math
 import os
-import shlex
 import shutil
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -22,7 +20,7 @@ from typing import TextIO, cast
 from . import __version__
 from ._types import CrisprCountMatrix, require_float
 from .agent_tools import command_agent
-from .assayspec import FASTQ_SUFFIXES, AssaySpecError, command_assay, scaffold_assay_project
+from .assayspec import command_assay
 from .core import (
     MATCH_AMBIGUOUS,
     MATCH_INVALID,
@@ -586,100 +584,12 @@ def command_crispr_qc(args: argparse.Namespace) -> int:
     return 0
 
 
-def command_crispr_quickstart(args: argparse.Namespace) -> int:
-    """Create and optionally run a reviewable CRISPR project from FASTQ paths.
-
-    This is intentionally a thin UX layer over AssaySpec.  It keeps the
-    inference report, staged inputs, preflight checks, QC, and provenance that
-    make the longer ``assay new`` workflow safe, while removing the temporary
-    directory and sample-sheet ceremony from a first evaluation.
-    """
-    library = Path(args.library).expanduser().resolve()
-    if not library.is_file():
-        print(f"dotmatch crispr: library does not exist: {library}", file=sys.stderr)
-        return 2
-
-    sources: list[Path] = []
-    for pattern in args.fastq:
-        expanded_pattern = os.path.expanduser(pattern)
-        matches = [Path(value).expanduser().resolve() for value in sorted(glob.glob(expanded_pattern))]
-        if not matches and Path(expanded_pattern).is_file():
-            matches = [Path(expanded_pattern).resolve()]
-        sources.extend(matches)
-    # Preserve command order while rejecting duplicate paths produced by an
-    # overlapping glob. Deterministic ordering makes pilot results reproducible.
-    unique_sources = list(dict.fromkeys(sources))
-    if not unique_sources:
-        print("dotmatch crispr: --fastq matched no FASTQ files", file=sys.stderr)
-        return 2
-    invalid = [
-        path
-        for path in unique_sources
-        if not any(path.name.lower().endswith(suffix) for suffix in FASTQ_SUFFIXES)
-    ]
-    if invalid:
-        print(f"dotmatch crispr: inputs do not look like FASTQ files: {invalid[0]}", file=sys.stderr)
-        return 2
-
-    project = Path(args.out).expanduser().resolve()
-    staging_parent = project.parent / f".{project.name}.dotmatch-inputs"
-    if os.path.lexists(staging_parent):
-        print(
-            f"dotmatch crispr: refusing to overwrite existing staging directory: {staging_parent}",
-            file=sys.stderr,
-        )
-        return 2
-    staging_parent.mkdir(parents=True)
-    try:
-        # The scaffold API discovers files in a directory. Symlinking only in
-        # this disposable staging directory lets the scaffold copy the source
-        # bytes into a self-contained project, so the generated run remains
-        # valid after this staging directory is removed.
-        for source in unique_sources:
-            staged = staging_parent / source.name
-            if staged.exists():
-                raise ValueError(f"duplicate FASTQ basename: {source.name}")
-            staged.symlink_to(source)
-        result = scaffold_assay_project(
-            template="crispr",
-            project_dir=project,
-            reads_dir=staging_parent,
-            targets=library,
-            link_reads=False,
-            threads=args.threads,
-            max_reads=args.max_reads,
-            max_start=args.max_start,
-            force_draft=args.no_run or not args.accept_inference,
-        )
-        print(f"Created reviewable CRISPR project: {result['project']}")
-        print(f"Review inference: {project / 'inference_report.json'}")
-        print(f"Run: {project / 'run.sh'}")
-        if args.no_run or not args.accept_inference:
-            if not args.no_run:
-                spec_path = str(project / "assay.toml")
-                approve_cmd = shlex.join(["dotmatch", "assay", "approve", spec_path])
-                approve_start_cmd = shlex.join(["dotmatch", "assay", "approve", spec_path, "--start"])
-                print(
-                    "Draft project created; review inference_report.json and assay.toml. "
-                    f"After confirming the settings, run `{approve_cmd}` "
-                    f"(or `{approve_start_cmd}` to approve and start)."
-                )
-            return 0
-        spec_text = (project / "assay.toml").read_text(encoding="utf-8")
-        if 'status = "draft"' in spec_text:
-            (project / "assay.toml").write_text(
-                spec_text.replace('status = "draft"', 'status = "ready"', 1),
-                encoding="utf-8",
-            )
-        return command_assay(["start", str(project / "assay.toml")])
-    except (AssaySpecError, ValueError, OSError) as exc:
-        print(f"dotmatch crispr: {exc}", file=sys.stderr)
-        return 2
-    finally:
-        shutil.rmtree(staging_parent, ignore_errors=True)
-
-
 def command_crispr_namespace(argv: Sequence[str]) -> int:
+    if argv and argv[0] == "quickstart":
+        from .first_run import quickstart_main
+
+        return quickstart_main(argv[1:])
+
     parser = argparse.ArgumentParser(prog="dotmatch crispr", description="CRISPR guide-count setup, QC, and AssaySpec helpers.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -705,39 +615,9 @@ def command_crispr_namespace(argv: Sequence[str]) -> int:
     new.add_argument("--max-reads", type=int, default=50000)
     new.add_argument("--max-start", type=int, default=32)
 
-    quickstart = sub.add_parser(
+    sub.add_parser(
         "quickstart",
-        help="prepare a reviewable CRISPR project from one or more FASTQ paths (supports --link-reads)",
-        description=(
-            "Prepare a reviewable CRISPR project. Every FASTQ argument must resolve. "
-            "Inputs are copied by default; --link-reads keeps large FASTQs in place."
-        ),
-    )
-    quickstart.add_argument("--library", required=True, help="guide library CSV/TSV")
-    quickstart.add_argument(
-        "--fastq",
-        required=True,
-        action="append",
-        help="FASTQ path or quoted glob; repeat for multiple inputs",
-    )
-    quickstart.add_argument("--out", required=True, help="new project directory; existing paths are refused")
-    quickstart.add_argument(
-        "--link-reads",
-        action="store_true",
-        help="symlink original FASTQs instead of copying; originals must stay available and unchanged",
-    )
-    quickstart.add_argument("--threads", type=int, default=1)
-    quickstart.add_argument("--max-reads", type=int, default=50000)
-    quickstart.add_argument("--max-start", type=int, default=32)
-    quickstart.add_argument(
-        "--no-run",
-        action="store_true",
-        help="leave the project in draft, even with --accept-inference",
-    )
-    quickstart.add_argument(
-        "--accept-inference",
-        action="store_true",
-        help="run if inference is ready; uncertain inference still requires manual review",
+        help="prepare a reviewable CRISPR project from FASTQ paths (--link-reads avoids copying)",
     )
 
     approve = sub.add_parser(
@@ -759,6 +639,16 @@ def command_crispr_namespace(argv: Sequence[str]) -> int:
         "--force",
         action="store_true",
         help="approve even when inference_report.json contains blocking inference warnings or errors",
+    )
+
+    handoff = sub.add_parser(
+        "handoff",
+        help="assemble a review bundle with run outputs, input checksums, and the reliability verdict",
+    )
+    handoff.add_argument("spec")
+    handoff.add_argument(
+        "--out-dir",
+        help="empty directory for the bundle (default: <assay output>/handoff)",
     )
 
     for name, help_text in {
@@ -796,8 +686,20 @@ def command_crispr_namespace(argv: Sequence[str]) -> int:
         if args.link_reads:
             assay_args.append("--link-reads")
         return command_assay(assay_args)
-    if args.command == "quickstart":
-        return command_crispr_quickstart(args)
+    if args.command == "approve":
+        assay_args = ["approve", args.spec]
+        if args.show:
+            assay_args.append("--show")
+        if args.start:
+            assay_args.append("--start")
+        if args.force:
+            assay_args.append("--force")
+        return command_assay(assay_args)
+    if args.command == "handoff":
+        assay_args = ["handoff", args.spec]
+        if args.out_dir:
+            assay_args.extend(["--out-dir", args.out_dir])
+        return command_assay(assay_args)
     if args.command == "infer":
         assay_args = [
             "infer",
@@ -822,15 +724,6 @@ def command_crispr_namespace(argv: Sequence[str]) -> int:
         ]
         if args.candidates:
             assay_args.extend(["--candidates", args.candidates])
-        return command_assay(assay_args)
-    if args.command == "approve":
-        assay_args = ["approve", args.spec]
-        if args.show:
-            assay_args.append("--show")
-        if args.start:
-            assay_args.append("--start")
-        if args.force:
-            assay_args.append("--force")
         return command_assay(assay_args)
     if args.command in {"check", "plan", "run", "start"}:
         return command_assay([args.command, args.spec])
@@ -1179,7 +1072,7 @@ def _read_json_if_exists(path: str | Path) -> dict[str, object]:
 def _native_completed(argv: Sequence[str]) -> dict[str, object]:
     native = find_native_cli()
     command = [str(native), *argv]
-    completed = subprocess.run(command, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    completed = subprocess.run(command, check=False, text=True, capture_output=True)
     return {
         "argv": command,
         "exit_code": int(completed.returncode),
@@ -2354,7 +2247,372 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+@dataclass(frozen=True)
+class CommandSpec:
+    name: str
+    section: str
+    help_usage: str
+    help_summary: tuple[str, ...]
+    manual_label: str
+    manual_summary: str
+    handler: Callable[[Sequence[str]], int] | None = None
+    show_in_help: bool = True
+    show_in_manual: bool = True
+
+
+def _dispatch_mcp(argv: Sequence[str]) -> int:
+    from . import mcp_server
+
+    return mcp_server.main(argv)
+
+
+def _dispatch_demo(argv: Sequence[str]) -> int:
+    from . import first_run
+
+    return first_run.demo_main(argv)
+
+
+def _dispatch_compare_counts(argv: Sequence[str]) -> int:
+    from . import count_compare
+
+    return count_compare.main(argv)
+
+
+def _dispatch_evaluation_packet(argv: Sequence[str]) -> int:
+    from . import evaluation_packet
+
+    return evaluation_packet.main(argv)
+
+
+def _dispatch_triage(argv: Sequence[str]) -> int:
+    from . import triage
+
+    return triage.main(argv)
+
+
+def _dispatch_sensitivity(argv: Sequence[str]) -> int:
+    from . import sensitivity
+
+    return sensitivity.main(argv)
+
+
+def _dispatch_panel(argv: Sequence[str]) -> int:
+    from .panel import command_panel_namespace
+
+    return command_panel_namespace(argv)
+
+
+def _dispatch_crispr_qc(argv: Sequence[str]) -> int:
+    parser = build_parser()
+    args = parser.parse_args(["crispr-qc", *argv])
+    try:
+        return int(args.func(args))
+    except BrokenPipeError:
+        return 1
+    except Exception as exc:
+        print(f"dotmatch: {exc}", file=sys.stderr)
+        return 2
+
+
+_HELP_SECTION_ORDER: tuple[tuple[str, str], ...] = (
+    ("core", "Core commands"),
+    ("first_run", "First run and workflow evaluation"),
+    ("workflow", "Workflow namespaces"),
+    ("diagnostics", "Diagnostics and validation"),
+    ("agents", "Agents and MCP clients"),
+)
+
+_MANUAL_SECTION_ORDER: tuple[tuple[str, str], ...] = (
+    ("core", "Core primitives"),
+    ("first_run", "First run and workflow evaluation"),
+    ("workflow", "Workflow namespaces"),
+    ("diagnostics", "Diagnostics"),
+    ("agents", "Agents and MCP clients"),
+)
+
+COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
+    CommandSpec(
+        name="dist",
+        section="core",
+        help_usage="dist SEQ1 SEQ2",
+        help_summary=("Print the global edit distance between two short DNA strings.",),
+        manual_label="dist",
+        manual_summary="print global edit distance between two sequences",
+    ),
+    CommandSpec(
+        name="leq",
+        section="core",
+        help_usage="leq K SEQ1 SEQ2",
+        help_summary=("Print true when the edit distance is <= K, otherwise false.",),
+        manual_label="leq",
+        manual_summary="print whether distance <= K",
+    ),
+    CommandSpec(
+        name="count",
+        section="core",
+        help_usage=(
+            "count --targets targets.tsv|targets.csv --reads reads.fastq[.gz] \\\n"
+            "      --sample-label sample --target-start N --target-length L \\\n"
+            "      --k 0|1|2 --metric hamming|levenshtein --out counts.tsv"
+        ),
+        help_summary=("Count fixed-window target assignments.",),
+        manual_label="count",
+        manual_summary="count fixed-window target assignments",
+    ),
+    CommandSpec(
+        name="demux",
+        section="core",
+        help_usage=(
+            "demux --barcodes barcodes.tsv|barcodes.csv --reads reads.fastq[.gz] \\\n"
+            "      --barcode-start N --barcode-length L|auto --k 0|1|2 --out-dir demux_dir"
+        ),
+        help_summary=("Split reads by fixed-position inline barcodes.",),
+        manual_label="demux",
+        manual_summary="split FASTQ reads by fixed-window barcodes",
+    ),
+    CommandSpec(
+        name="crispr-count",
+        section="core",
+        help_usage="dotmatch crispr-count --help",
+        help_summary=("Count CRISPR guide screens directly from FASTQ with native acceleration.",),
+        manual_label="crispr-count",
+        manual_summary="native CRISPR guide-counting entrypoint",
+    ),
+    CommandSpec(
+        name="guide-counter",
+        section="core",
+        help_usage="dotmatch guide-counter count --help",
+        help_summary=("guide-counter-compatible CRISPR guide counting entrypoint.",),
+        manual_label="guide-counter count",
+        manual_summary="guide-counter-compatible CRISPR guide counting",
+    ),
+    CommandSpec(
+        name="demo",
+        section="first_run",
+        help_usage="dotmatch demo --out-dir first-run/",
+        help_summary=("Run a bundled synthetic example and check its expected results offline.",),
+        manual_label="demo",
+        manual_summary="run the bundled synthetic first-run verification offline",
+        handler=_dispatch_demo,
+    ),
+    CommandSpec(
+        name="compare-counts",
+        section="first_run",
+        help_usage="dotmatch compare-counts --help",
+        help_summary=("Compare existing raw-count tables without replacing your workflow.",),
+        manual_label="compare-counts",
+        manual_summary="compare raw-count tables without replacing your pipeline",
+        handler=_dispatch_compare_counts,
+    ),
+    CommandSpec(
+        name="evaluation-packet",
+        section="first_run",
+        help_usage="dotmatch evaluation-packet --help",
+        help_summary=("Lock an independent comparison protocol before viewing outcomes.",),
+        manual_label="evaluation-packet",
+        manual_summary="lock an independent comparison protocol before viewing outcomes",
+        handler=_dispatch_evaluation_packet,
+    ),
+    CommandSpec(
+        name="crispr-quickstart-entry",
+        section="first_run",
+        help_usage="dotmatch crispr quickstart --help",
+        help_summary=("Prepare your own reads; --link-reads avoids copying large FASTQs.",),
+        manual_label="crispr quickstart",
+        manual_summary="prepare a reviewable CRISPR project (--link-reads avoids copying)",
+    ),
+    CommandSpec(
+        name="assay-approve-entry",
+        section="first_run",
+        help_usage="dotmatch assay approve assay.toml [--start]",
+        help_summary=("Review an inferred AssaySpec, promote draft to ready, and optionally start.",),
+        manual_label="assay approve",
+        manual_summary="review and approve a draft AssaySpec (--start runs immediately)",
+    ),
+    CommandSpec(
+        name="agent",
+        section="workflow",
+        help_usage="agent",
+        help_summary=("Discover and invoke structured, local-only research-agent tools.",),
+        manual_label="agent",
+        manual_summary="local structured research-agent tools and skill export",
+        handler=command_agent,
+    ),
+    CommandSpec(
+        name="assay",
+        section="workflow",
+        help_usage="assay",
+        help_summary=("Validate, approve (`dotmatch assay approve`), plan, and run AssaySpec TOML workflows.",),
+        manual_label="assay",
+        manual_summary="validate, approve, plan, and run AssaySpec TOML workflows",
+        handler=command_assay,
+    ),
+    CommandSpec(
+        name="barcode",
+        section="workflow",
+        help_usage="barcode",
+        help_summary=("Infer barcode windows, audit barcode sets, demultiplex reads, and write autopsy reports.",),
+        manual_label="barcode",
+        manual_summary="infer barcode windows, audit, demux, and write reports",
+        handler=command_barcode_namespace,
+    ),
+    CommandSpec(
+        name="feature",
+        section="workflow",
+        help_usage="feature",
+        help_summary=("Build a cell-by-feature matrix from pre-extracted observations with explicit cell identifiers.",),
+        manual_label="feature",
+        manual_summary="build a cell-by-feature matrix from pre-extracted observations",
+        handler=command_feature_namespace,
+    ),
+    CommandSpec(
+        name="panel",
+        section="workflow",
+        help_usage="panel",
+        help_summary=("Design, certify, simulate, lay out, and export barcode panels.",),
+        manual_label="panel",
+        manual_summary="design, check, optimize, simulate, lay out, and export barcode panels",
+        handler=_dispatch_panel,
+    ),
+    CommandSpec(
+        name="crispr",
+        section="workflow",
+        help_usage="crispr",
+        help_summary=(
+            "Convenience commands for CRISPR guide-count workflows (`quickstart`, `approve`, `handoff`, `qc`).",
+            "Use `dotmatch crispr quickstart --library guides.csv --fastq '*.fastq.gz' --link-reads --out run/`",
+            "for an inferred, reviewable first run.",
+        ),
+        manual_label="crispr",
+        manual_summary="CRISPR guide-count project helpers (quickstart, approve, handoff, qc)",
+        handler=command_crispr_namespace,
+    ),
+    CommandSpec(
+        name="triage",
+        section="diagnostics",
+        help_usage=(
+            "dotmatch triage --targets targets.tsv --reads reads.fastq[.gz] \\\n"
+            "      --target-start N --target-length L --out-dir triage_dir"
+        ),
+        help_summary=(
+            "Run library collision checks, three-policy sensitivity analysis, and",
+            "offset/orientation diagnostics in one pass, writing triage_report.json.",
+        ),
+        manual_label="triage",
+        manual_summary="unified library, sensitivity, and offset/orientation run triage",
+        handler=_dispatch_triage,
+    ),
+    CommandSpec(
+        name="sensitivity",
+        section="diagnostics",
+        help_usage="sensitivity",
+        help_summary=(
+            "Compare exact, radius-one and best-distance counts in one FASTQ pass.",
+            "Use `dotmatch sensitivity --help` for inputs and review-bundle outputs.",
+        ),
+        manual_label="sensitivity",
+        manual_summary="compare exact, radius k=1, and best k=1 counts in one pass",
+        handler=_dispatch_sensitivity,
+    ),
+    CommandSpec(
+        name="audit",
+        section="diagnostics",
+        help_usage="audit --targets targets.tsv|targets.csv --k K --out-dir audit_dir",
+        help_summary=(
+            "Report nearby target pairs that make correction ambiguous or unsafe.",
+            "Hamming k=2/k=3 safety is computed by exact native audit; fast audit",
+            "reports those fields as not_computed.",
+        ),
+        manual_label="audit",
+        manual_summary="native target collision audit",
+    ),
+    CommandSpec(
+        name="audit-targets",
+        section="diagnostics",
+        help_usage="audit-targets",
+        help_summary=("Python target-pair collision audit.",),
+        manual_label="audit-targets",
+        manual_summary="Python target-pair audit",
+        show_in_help=False,
+    ),
+    CommandSpec(
+        name="inspect-unmatched",
+        section="diagnostics",
+        help_usage=(
+            "inspect-unmatched --targets targets.tsv|targets.csv --reads reads.fastq[.gz] \\\n"
+            "      --target-start N --target-length L --k 0|1 --top N --out top_unmatched.tsv"
+        ),
+        help_summary=("Summarize the most frequent unmatched read windows.",),
+        manual_label="inspect-unmatched",
+        manual_summary="summarize frequent unmatched windows",
+    ),
+    CommandSpec(
+        name="validate",
+        section="diagnostics",
+        help_usage=(
+            "validate --targets targets.tsv|targets.csv --reads reads.fastq[.gz] \\\n"
+            "      --target-start N --target-length L --k 0|1 --oracle scan|edlib"
+        ),
+        help_summary=("Compare indexed assignment with a validation oracle.",),
+        manual_label="validate",
+        manual_summary="compare indexed assignment with a validation oracle",
+    ),
+    CommandSpec(
+        name="crispr-qc",
+        section="diagnostics",
+        help_usage="crispr-qc",
+        help_summary=("Evaluate CRISPR guide-count QC and representation metrics.",),
+        manual_label="crispr-qc",
+        manual_summary="evaluate guide-count QC and representation metrics",
+        handler=_dispatch_crispr_qc,
+        show_in_help=False,
+    ),
+    CommandSpec(
+        name="mcp",
+        section="agents",
+        help_usage="dotmatch mcp",
+        help_summary=("Serve DotMatch tools to Claude, Codex, Cursor, or any MCP client over stdio.",),
+        manual_label="mcp",
+        manual_summary="serve DotMatch tools to MCP clients over stdio",
+        handler=_dispatch_mcp,
+    ),
+)
+
+PYTHON_COMMAND_DISPATCH: dict[str, Callable[[Sequence[str]], int]] = {
+    spec.name: spec.handler for spec in COMMAND_REGISTRY if spec.handler is not None
+}
+
+
+def _render_help_sections() -> str:
+    blocks: list[str] = []
+    for section_key, heading in _HELP_SECTION_ORDER:
+        entries = [spec for spec in COMMAND_REGISTRY if spec.section == section_key and spec.show_in_help]
+        if not entries:
+            continue
+        lines = [f"{heading}:"]
+        for spec in entries:
+            lines.append(f"  {spec.help_usage}")
+            for summary_line in spec.help_summary:
+                lines.append(f"      {summary_line}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _render_manual_sections() -> str:
+    blocks: list[str] = []
+    for section_key, heading in _MANUAL_SECTION_ORDER:
+        entries = [spec for spec in COMMAND_REGISTRY if spec.section == section_key and spec.show_in_manual]
+        if not entries:
+            continue
+        lines = [f"  {heading}:"]
+        for spec in entries:
+            lines.append(f"    {spec.manual_label:<21}{spec.manual_summary}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
 def print_top_level_help() -> None:
+    sections_text = _render_help_sections()
     print(
         f"""DotMatch {__version__}
 
@@ -2375,7 +2633,7 @@ Usage:
 
 Choose by task:
   CRISPR guide counting
-      dotmatch crispr-count
+      dotmatch crispr-count | dotmatch guide-counter count
   Inline barcode demultiplexing
       dotmatch demux
   Feature-barcode assignment
@@ -2386,6 +2644,8 @@ Choose by task:
       dotmatch panel design | dotmatch panel check
   Known-target FASTQ matching
       dotmatch count
+  Low assignment rate or offset/strand triage
+      dotmatch triage
   High unmatched or ambiguous barcode rate
       dotmatch barcode autopsy
 
@@ -2393,49 +2653,7 @@ Run `dotmatch capabilities --json` for versioned task queries, command
 templates, inputs, outputs, limitations, evidence paths, and recovery routes.
 Run `dotmatch agent tools --json` for the local, structured execution contract.
 
-Core commands:
-  dist SEQ1 SEQ2
-      Print the global edit distance between two short DNA strings.
-  leq K SEQ1 SEQ2
-      Print true when the edit distance is <= K, otherwise false.
-  count --targets targets.tsv|targets.csv --reads reads.fastq[.gz] \\
-      --sample-label sample --target-start N --target-length L \\
-      --k 0|1|2 --metric hamming|levenshtein --out counts.tsv
-      Count fixed-window target assignments.
-  demux --barcodes barcodes.tsv|barcodes.csv --reads reads.fastq[.gz] \\
-      --barcode-start N --barcode-length L|auto --k 0|1|2 --out-dir demux_dir
-      Split reads by fixed-position inline barcodes.
-
-Workflow namespaces:
-  agent
-      Discover and invoke structured, local-only research-agent tools.
-  assay
-      Validate, plan, and run AssaySpec TOML workflows.
-  barcode
-      Infer barcode windows, audit barcode sets, demultiplex reads, and write autopsy reports.
-  feature
-      Build a cell-by-feature matrix from pre-extracted observations with explicit cell identifiers.
-  panel
-      Design, certify, simulate, lay out, and export barcode panels.
-  crispr
-      Convenience commands for CRISPR guide-count workflows. Use
-      `dotmatch crispr quickstart --library guides.csv --fastq '*.fastq.gz' --out run/`
-      for an inferred, reviewable first run.
-
-Diagnostics and validation:
-  sensitivity
-      Compare exact, radius-one and best-distance counts in one FASTQ pass.
-      Use `dotmatch sensitivity --help` for inputs and review-bundle outputs.
-  audit --targets targets.tsv|targets.csv --k K --out-dir audit_dir
-      Report nearby target pairs that make correction ambiguous or unsafe.
-      Hamming k=2/k=3 safety is computed by exact native audit; fast audit
-      reports those fields as not_computed.
-  inspect-unmatched --targets targets.tsv|targets.csv --reads reads.fastq[.gz] \\
-      --target-start N --target-length L --k 0|1 --top N --out top_unmatched.tsv
-      Summarize the most frequent unmatched read windows.
-  validate --targets targets.tsv|targets.csv --reads reads.fastq[.gz] \\
-      --target-start N --target-length L --k 0|1 --oracle scan|edlib
-      Compare indexed assignment with a validation oracle.
+{sections_text}
 
 Assignment outcomes:
   unique       exactly one target is compatible with the read window
@@ -2450,9 +2668,12 @@ Examples:
   dotmatch manual
   dotmatch capabilities --json
   dotmatch agent tools --json
+  dotmatch demo --out-dir first-run/
   dotmatch count --targets guides.tsv --reads sample.fastq.gz --sample-label sample \\
       --target-start 23 --target-length 20 --k 1 --metric hamming --out counts.tsv
-  dotmatch assay check assay.toml
+  dotmatch triage --targets guides.tsv --reads sample.fastq.gz \\
+      --target-start 23 --target-length 20 --out-dir triage/
+  dotmatch assay approve assay.toml --start
   dotmatch barcode infer --barcodes barcodes.tsv --reads pooled.fastq.gz --out offset_scan.tsv
   dotmatch feature matrix --observations observations.tsv --targets features.tsv \\
       --cell-column cell_barcode --sequence-column feature_seq --out-dir feature_matrix
@@ -2462,6 +2683,7 @@ Examples:
 
 
 def print_manual() -> None:
+    command_groups_text = _render_manual_sections()
     print(
         f"""DotMatch Manual
 Version: {__version__}
@@ -2473,14 +2695,19 @@ SYNOPSIS
   dotmatch --help
   dotmatch manual
   dotmatch citation
+  dotmatch demo --out-dir first-run/
   dotmatch dist SEQ1 SEQ2
   dotmatch leq K SEQ1 SEQ2
   dotmatch count --targets targets.tsv --reads reads.fastq.gz --target-start N --target-length L --out counts.tsv
+  dotmatch crispr-count --help
+  dotmatch guide-counter count --help
   dotmatch demux --barcodes barcodes.tsv --reads reads.fastq.gz --barcode-start N --barcode-length L --out-dir demux/
-  dotmatch assay check assay.toml
+  dotmatch triage --targets targets.tsv --reads reads.fastq.gz --target-start N --target-length L --out-dir triage/
+  dotmatch assay approve assay.toml --start
   dotmatch barcode autopsy --barcodes barcodes.tsv --reads reads.fastq.gz --out-dir report/
   dotmatch panel design --preset illumina-inline-96 --out-dir panel/
   dotmatch agent tools --json
+  dotmatch mcp
 
 WHAT DOTMATCH DOES
   DotMatch assigns a fixed read window to a known set of short DNA targets:
@@ -2493,26 +2720,7 @@ WHAT DOTMATCH DOES NOT DO
   UMI/cell quantifier, peak caller, or downstream CRISPR statistics package.
 
 COMMAND GROUPS
-  Core primitives:
-    dist                 print global edit distance between two sequences
-    leq                  print whether distance <= K
-    count                count fixed-window target assignments
-    demux                split FASTQ reads by fixed-window barcodes
-
-  Workflow namespaces:
-    agent                local structured research-agent tools and skill export
-    assay                validate, plan, and run AssaySpec TOML workflows
-    barcode              infer barcode windows, audit, demux, and write reports
-    feature              build a cell-by-feature matrix from pre-extracted observations
-    panel                design, check, optimize, simulate, lay out, and export barcode panels
-    crispr               CRISPR guide-count project helpers and QC
-
-  Diagnostics:
-    audit                native target collision audit
-    audit-targets        Python target-pair audit
-    inspect-unmatched    summarize frequent unmatched windows
-    validate             compare indexed assignment with a validation oracle
-    crispr-qc            evaluate guide-count QC and representation metrics
+{command_groups_text}
 
 ASSIGNMENT MODEL
   DotMatch extracts one window from each read, compares that sequence with the
@@ -2536,7 +2744,7 @@ INPUT FILES
 
   AssaySpec:
     TOML workflow specification consumed by dotmatch assay. Start with
-    dotmatch assay new, dotmatch crispr new, or an example under examples/.
+    dotmatch crispr quickstart, dotmatch assay new, dotmatch crispr new, or an example under examples/.
 
   Feature observations:
     Headered TSV/CSV with one pre-extracted observation per row. Supply the
@@ -2552,6 +2760,10 @@ OUTPUTS
     Split FASTQ files plus optional assignment, ambiguous, unmatched, and summary
     artifacts depending on selected options.
 
+  triage:
+    triage_report.json and sensitivity/report.html combining library collision
+    checks, three-policy sensitivity analysis, and offset/orientation diagnostics.
+
   barcode autopsy:
     offset_scan.tsv, collision/safety audit outputs, demux outputs, top_unmatched.tsv,
     findings.tsv, provenance.json, report.md, report.html, and MultiQC custom content.
@@ -2562,10 +2774,17 @@ OUTPUTS
     Only uniquely assigned observations contribute to the matrix.
 
 COMMON RECIPES
+  Verify your install offline:
+    dotmatch demo --out-dir first-run/
+
   Count fixed-window CRISPR guides:
     dotmatch count --targets guides.tsv --reads sample.fastq.gz \\
       --target-start 23 --target-length 20 --k 1 --out counts.tsv \\
       --assignments assignments.tsv --summary summary.json
+
+  Diagnose a low-assignment run:
+    dotmatch triage --targets guides.tsv --reads sample.fastq.gz \\
+      --target-start 23 --target-length 20 --out-dir triage/
 
   Infer a barcode offset:
     dotmatch barcode infer --barcodes barcodes.tsv --reads pooled.fastq.gz \\
@@ -2580,9 +2799,8 @@ COMMON RECIPES
       --cell-column cell_barcode --sequence-column feature_seq --metric hamming --k 1 \\
       --out-dir feature_matrix/
 
-  Validate and run an assay workflow:
-    dotmatch assay check assay.toml
-    dotmatch assay start assay.toml
+  Review, approve, and run an assay workflow:
+    dotmatch assay approve assay.toml --start
 
   Cite DotMatch:
     dotmatch citation
@@ -2599,8 +2817,9 @@ SAFETY CHECKS
 
 TROUBLESHOOTING
   Low assignment rate:
-    Check read side, zero-based start, target length, target sheet, orientation,
-    trimming, and whether the assay requires exact-only assignment.
+    Run `dotmatch triage` first to check library collisions, policy sensitivity,
+    offset shifts, and reverse-complemented windows. Also verify read side,
+    target length, trimming, and whether exact-only assignment is required.
 
   High ambiguous rate:
     Run an audit at the same k and metric. Lower k or redesign colliding targets.
@@ -2613,6 +2832,7 @@ TROUBLESHOOTING
     Use dotmatch <command> --help or dotmatch <namespace> <command> --help.
 
 REFERENCES
+  Unified run triage: dotmatch triage --help
   Policy sensitivity: dotmatch sensitivity --help
   Documentation: https://dotmatch.readthedocs.io/
   Source: https://github.com/dnncha/dotmatch
@@ -2695,34 +2915,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"dotmatch: could not load installed capabilities: {exc}", file=sys.stderr)
             return 2
         return 0
-    if raw_args and raw_args[0] == "sensitivity":
-        from .sensitivity import main as sensitivity_main
-
-        return sensitivity_main(raw_args[1:])
-    if raw_args and raw_args[0] == "agent":
-        return command_agent(raw_args[1:])
-    if raw_args and raw_args[0] == "assay":
-        return command_assay(raw_args[1:])
-    if raw_args and raw_args[0] == "crispr":
-        return command_crispr_namespace(raw_args[1:])
-    if raw_args and raw_args[0] == "barcode":
-        return command_barcode_namespace(raw_args[1:])
-    if raw_args and raw_args[0] == "feature":
-        return command_feature_namespace(raw_args[1:])
-    if raw_args and raw_args[0] == "panel":
-        from .panel import command_panel_namespace
-
-        return command_panel_namespace(raw_args[1:])
-    if raw_args and raw_args[0] == "crispr-qc":
-        parser = build_parser()
-        args = parser.parse_args(raw_args)
-        try:
-            return int(args.func(args))
-        except BrokenPipeError:
-            return 1
-        except Exception as exc:
-            print(f"dotmatch: {exc}", file=sys.stderr)
-            return 2
+    if raw_args:
+        handler = PYTHON_COMMAND_DISPATCH.get(raw_args[0])
+        if handler is not None:
+            return handler(raw_args[1:])
     if not os.environ.get("DOTMATCH_PYTHON_NO_DELEGATE"):
         try:
             return run_native_cli(raw_args)

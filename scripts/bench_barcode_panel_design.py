@@ -26,8 +26,7 @@ def run_command(args: list[str], out_dir: Path, *, expected_returncodes: set[int
         env=env,
         check=False,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     elapsed = time.perf_counter() - start
     if completed.returncode not in expected_returncodes:

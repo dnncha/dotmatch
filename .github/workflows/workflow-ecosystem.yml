@@ -26,18 +26,26 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   workflow-ecosystem:
     name: Nextflow, nf-test, Snakemake, Galaxy, MultiQC
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - uses: mamba-org/setup-micromamba@v3
         with:
           environment-name: dotmatch-workflows
+          cache-environment: true
           create-args: >-
             -c conda-forge
             -c bioconda

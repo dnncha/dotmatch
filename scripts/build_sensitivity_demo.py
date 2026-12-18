@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -71,6 +73,16 @@ def build(output: Path, *, build_native: bool = True) -> dict:
         model = build_review_data(summary, bundle)
         # A separate labelled display does not modify the manifest-bound report.
         report = render_sensitivity_report(summary, bundle)
+        site_url = (
+            os.environ.get("NEXT_PUBLIC_SITE_URL") or "https://dnncha.github.io/dotmatch"
+        ).rstrip("/")
+        canonical_href = f"{site_url}/assignment-sensitivity/"
+        demo_head_meta = (
+            '<meta name="robots" content="noindex, follow">'
+            '<meta name="description" content="Synthetic nine-read DotMatch assignment sensitivity demo comparing exact, radius-one, and best-distance Hamming matching rules.">'
+            f'<link rel="canonical" href="{html.escape(canonical_href, quote=True)}">'
+        )
+        report = report.replace("</title>", "</title>" + demo_head_meta, 1)
         banner = ('<aside role="note" aria-label="Synthetic demonstration" '
                   'style="padding:14px 24px;background:#e6f1ef;border-bottom:1px solid #b4ccc8">'
                   '<strong>Synthetic example — not biological data.</strong> '

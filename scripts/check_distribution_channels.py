@@ -210,8 +210,7 @@ def run_checked(cmd: list[str], *, cwd: Path, env: dict[str, str]) -> str:
         env=env,
         check=False,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     if proc.returncode != 0:
         detail = (proc.stderr or "").strip() or (proc.stdout or "").strip()
@@ -583,8 +582,7 @@ def check_biocontainers(version: str, result: AuditResult) -> None:
             ["docker", "manifest", "inspect", image],
             check=False,
             text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
         )
     except FileNotFoundError:
         result.failures.append(ChannelMessage(channel, "docker is required to verify the BioContainers image manifest"))

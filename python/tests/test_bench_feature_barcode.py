@@ -122,7 +122,7 @@ def test_public_benchmark_rows_require_metadata_and_include_exact_baseline(tmp_p
         encoding="utf-8",
     )
 
-    def fake_run(cmd, cwd, stdout, stderr, text, check):
+    def fake_run(cmd, cwd, capture_output, text, check):
         assert "--target-start" in cmd
         assert "10" in cmd
         out_summary = tmp_path / ("public_k1_summary.json" if "--k" in cmd and cmd[cmd.index("--k") + 1] == "1" else "public_k0_summary.json")

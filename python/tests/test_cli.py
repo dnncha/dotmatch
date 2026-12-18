@@ -24,8 +24,7 @@ def test_cli_reports_package_version():
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -39,8 +38,7 @@ def test_cli_top_level_help_lists_python_namespaces():
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -70,8 +68,7 @@ def test_cli_manual_prints_terminal_reference():
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -91,8 +88,7 @@ def test_cli_manual_rejects_extra_args():
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 2
@@ -106,8 +102,7 @@ def test_cli_capabilities_json_routes_supported_intents():
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -136,8 +131,7 @@ def test_cli_capabilities_human_output_is_concise():
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -153,8 +147,7 @@ def test_cli_capabilities_rejects_unknown_option():
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 2
@@ -168,8 +161,7 @@ def test_cli_reports_citation_text():
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -241,8 +233,7 @@ def test_count_writes_counts_assignments_and_summary(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -285,8 +276,7 @@ def test_count_reads_gzipped_fastq(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -318,8 +308,7 @@ def test_count_reads_csv_targets(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -370,8 +359,7 @@ def test_count_can_filter_low_quality_posterior_calls(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -408,8 +396,7 @@ def test_count_rejects_fastq_quality_length_mismatch(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 2
@@ -443,8 +430,7 @@ def test_count_rejects_invalid_window_and_batch_options(tmp_path):
             check=False,
             env=LEGACY_ENV,
             text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
         )
 
         assert rc.returncode == 2
@@ -471,8 +457,7 @@ def test_audit_targets_reports_k1_unsafe_pairs(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -525,8 +510,7 @@ def test_barcode_infer_reports_best_offset(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -625,8 +609,7 @@ def test_barcode_wrappers_reject_invalid_numeric_options_before_native(tmp_path)
             check=False,
             env=env,
             text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
         )
 
         assert rc.returncode == 2
@@ -700,8 +683,7 @@ def test_barcode_autopsy_writes_report_and_provenance(tmp_path):
         check=False,
         env={**LEGACY_ENV, "DOTMATCH_NATIVE_CLI": str(fake_native)},
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -794,8 +776,7 @@ def test_barcode_autopsy_uses_inferred_numeric_length_for_auto(tmp_path):
         check=False,
         env={**LEGACY_ENV, "DOTMATCH_NATIVE_CLI": str(fake_native)},
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -824,8 +805,7 @@ def test_validate_compares_indexed_to_scan(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -862,8 +842,7 @@ def test_crispr_qc_writes_count_qc_report(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -1009,8 +988,7 @@ def test_crispr_qc_derives_assignment_rates_from_read_counts(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -1040,8 +1018,7 @@ def test_crispr_qc_rejects_negative_collision_radius(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 2
@@ -1102,8 +1079,7 @@ def test_crispr_qc_k2_library_safety_is_not_overclaimed(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -1131,8 +1107,7 @@ def test_crispr_qc_without_library_does_not_claim_library_safety(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -1177,8 +1152,7 @@ def test_crispr_qc_escapes_report_values(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -1209,8 +1183,7 @@ def test_crispr_namespace_qc_matches_crispr_qc_command(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -1250,8 +1223,7 @@ def test_crispr_namespace_infer_writes_crispr_assayspec(tmp_path):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert rc.returncode == 0, rc.stderr
@@ -1284,8 +1256,7 @@ def test_crispr_namespace_help_and_approve_forwarding(monkeypatch):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert help_rc.returncode == 0, help_rc.stderr
     assert "approve" in help_rc.stdout
@@ -1296,8 +1267,7 @@ def test_crispr_namespace_help_and_approve_forwarding(monkeypatch):
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     assert qs_help_rc.returncode == 0, qs_help_rc.stderr
     assert "--link-reads" in qs_help_rc.stdout
