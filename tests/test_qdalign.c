@@ -1343,7 +1343,6 @@ static void levenshtein_k2_pigeonhole_and_early_exit_tests(void) {
 }
 
 static void levenshtein_k3_pigeonhole_and_early_exit_tests(void) {
-    /* 1. Exact-match early exit in status mode vs full stats at k=3. */
     {
         const char *targets[] = {
             "ACGTACGTACGTACGTACGT",
@@ -1388,7 +1387,6 @@ static void levenshtein_k3_pigeonhole_and_early_exit_tests(void) {
         qdaln_index_free(idx);
     }
 
-    /* 2. Substitutions, insertions, deletions, and mixed indels at boundary offsets (delta = -3..+3). */
     {
         const char *targets[] = {
             "GCTAGCTAGCATCGATCGAT",                 /* len 20 */
@@ -1402,36 +1400,24 @@ static void levenshtein_k3_pigeonhole_and_early_exit_tests(void) {
         for (size_t i = 0; i < n_targets; ++i) target_lens[i] = strlen(targets[i]);
 
         const char *reads[] = {
-            /* delta = -3 on len 20 (3 deletions: prefix, suffix, spread) */
             "AGCTAGCATCGATCGAT",
             "GCTAGCTAGCATCGATC",
             "CTAGCTAGCATCGATCA",
-            /* delta = -2 on len 20 (2 deletions + 1 substitution) */
             "AAGCTAGCATCGATCGAT",
-            /* delta = -1 on len 20 (1 deletion + 2 substitutions, 2 dels + 1 ins) */
             "ACTAGCTAGCATCGATCGG",
             "CTAGCTAGCAATCGATCGA",
-            /* delta = 0 on len 20 (3 substitutions, 1 del + 1 ins + 1 sub) */
             "TTTAGCTAGCATCGATCGAC",
             "CTAGCTAGCAATCGATCGAA",
-            /* delta = +1 on len 20 (1 insertion + 2 substitutions, 2 ins + 1 del) */
             "AACTAGCTAGCATCGATCGAA",
             "AAGCTAGCTAGCATCGATCGA",
-            /* delta = +2 on len 20 (2 insertions + 1 substitution) */
             "AAGCTAGCTAGCATCGATCGAC",
-            /* delta = +3 on len 20 (3 insertions: prefix, suffix, spread) */
             "AAAGCTAGCTAGCATCGATCGAT",
             "GCTAGCTAGCATCGATCGATAAA",
             "AGCTAGCTAGCAATCGATCGATA",
-            /* delta = -3 on len 16 (read len 13, no short encodable targets in index) */
             "GATCGATCGATCG",
-            /* delta = +3 on len 16 (read len 19) */
             "AAAATCGATCGATCGATCG",
-            /* delta = -3 on len 32 (read len 29) */
             "GATCGATCGATCGATCGATCGATCGATCG",
-            /* delta = 0 on len 32 (3 substitutions) */
             "TTCGATCGATCGTTCGATCGATCGATCGATCA",
-            /* distance 4 (miss) */
             "TTTTGCTAGCATCGATCGAA",
             "AAAAAAAAAAAAAAAAAAAA",
         };
@@ -1463,7 +1449,6 @@ static void levenshtein_k3_pigeonhole_and_early_exit_tests(void) {
         qdaln_index_free(idx);
     }
 
-    /* 3. Tied best matches (lowest target_index + QDALN_MATCH_AMBIGUOUS) and duplicate targets. */
     {
         const char *targets[] = {
             "ACGTACGTACGTACGTACGT", /* 0: duplicate exact */
@@ -1504,7 +1489,6 @@ static void levenshtein_k3_pigeonhole_and_early_exit_tests(void) {
         assert(full[1].status == QDALN_MATCH_AMBIGUOUS && full[1].target_index == 2 && full[1].best_distance == 1);
         assert(full[2].status == QDALN_MATCH_AMBIGUOUS && full[2].target_index == 4 && full[2].best_distance == 3);
 
-        /* Distance-0 duplicate read exits after verifying only the 2 exact matches. */
         assert(qdaln_index_assign_status_stats(idx, &reads[0], &read_lens[0], 1, 3, &status_only[0],
                                                &dup_status_stats) == 0);
         assert_status_matches_oracle(status_only[0], scan[0]);
@@ -1512,7 +1496,6 @@ static void levenshtein_k3_pigeonhole_and_early_exit_tests(void) {
         qdaln_index_free(idx);
     }
 
-    /* 4. Non-encodable targets (non-ACGT and length > 32) and short targets (target_len < 16). */
     {
         const char *targets[] = {
             "ACGTACGTACGTACG",                     /* 0: len 15 (short encodable) */
@@ -1580,7 +1563,6 @@ static void levenshtein_k3_pruning_regression_tests(void) {
     qdaln_index *idx = qdaln_index_build(targets, target_lens, n_targets);
     assert(idx != NULL);
 
-    /* Distance-0 read: full assign verifies << n_targets; status assign verifies only exact matches. */
     const char *exact_read = targets[0];
     size_t exact_len = tlen;
     qdaln_match_result scan[1];
@@ -1601,7 +1583,6 @@ static void levenshtein_k3_pruning_regression_tests(void) {
         assert(status_stats.candidates_verified == 1);
     }
 
-    /* Mutated read with 3 edits: still verifies strictly fewer than n_targets candidates. */
     char mutated[21];
     memcpy(mutated, targets[17], tlen + 1);
     mutated[2] = mutated[2] == 'A' ? 'C' : 'A';
@@ -1667,7 +1648,6 @@ static void levenshtein_k3_differential_fuzz_tests(void) {
         size_t n_reads = 1 + (size_t)(xorshift64() % 8ULL);
         for (size_t i = 0; i < n_targets; ++i) {
             if (i > 0 && (xorshift64() % 10ULL) == 0) {
-                /* Occasional duplicate or near-duplicate target to stress tie-breaking. */
                 size_t base = (size_t)(xorshift64() % i);
                 int edits = (int)(xorshift64() % 3ULL);
                 target_lens[i] = mutate_dna_edits(targets_buf[base], target_lens[base], targets_buf[i], 16, 32, edits);
