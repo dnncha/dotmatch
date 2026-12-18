@@ -2112,3 +2112,258 @@ def test_assay_approve_rejects_show_with_start(tmp_path: Path) -> None:
     assert rc.returncode == 2
     assert "--show cannot be combined with --start" in rc.stderr
     assert 'status = "draft"' in spec.read_text(encoding="utf-8")
+
+
+def test_assay_approve_show_renders_active_edits_and_drift(tmp_path: Path) -> None:
+    targets = _write_inference_targets(tmp_path)
+    reads_dir = tmp_path / "fastqs"
+    reads_dir.mkdir()
+    _write_inference_reads(reads_dir, prefix="NN", good=True).rename(reads_dir / "lane1_raw.fastq")
+    project = tmp_path / "screen"
+
+    from dotmatch.assayspec import scaffold_assay_project
+
+    scaffold_assay_project(
+        template="crispr",
+        project_dir=project,
+        reads_dir=reads_dir,
+        targets=targets,
+        force_draft=True,
+    )
+    spec = project / "assay.toml"
+    report_path = project / "inference_report.json"
+    original_report = report_path.read_text(encoding="utf-8")
+
+    unedited_rc = _run_cli(["assay", "approve", str(spec), "--show"])
+    assert unedited_rc.returncode == 0, unedited_rc.stderr
+    assert "Inferred window: start=2, length=4, orientation=forward" in unedited_rc.stdout
+    assert "match_rate=100.0%" in unedited_rc.stdout
+    assert "lane1_raw" in unedited_rc.stdout
+    assert "Drift from inference_report.json" not in unedited_rc.stdout
+
+    edited_text = (
+        spec.read_text(encoding="utf-8")
+        .replace("start = 2", "start = 5", 1)
+        .replace('orientation = "forward"', 'orientation = "reverse_complement"', 1)
+        .replace('id = "lane1_raw"', 'id = "ctrl_rep1"', 1)
+    )
+    spec.write_text(edited_text, encoding="utf-8")
+
+    show_rc = _run_cli(["assay", "approve", str(spec), "--show"])
+    assert show_rc.returncode == 0, show_rc.stderr
+    assert "Active window: start=5, length=4, orientation=reverse_complement" in show_rc.stdout
+    assert "match_rate=" not in show_rc.stdout
+    assert "Drift from inference_report.json:" in show_rc.stdout
+    assert "extract window differs from inference_report.json" in show_rc.stdout
+    assert "active: start=5, length=4, orientation=reverse_complement" in show_rc.stdout
+    assert "inferred: start=2, length=4, orientation=forward" in show_rc.stdout
+    assert "samples[0].id differs from inference_report.json" in show_rc.stdout
+    assert "'ctrl_rep1'" in show_rc.stdout
+    assert "'lane1_raw'" in show_rc.stdout
+    assert "ctrl_rep1" in show_rc.stdout
+    assert "reads/lane1_raw.fastq" in show_rc.stdout
+    assert spec.read_text(encoding="utf-8") == edited_text
+    assert report_path.read_text(encoding="utf-8") == original_report
+
+
+def test_assay_approve_valid_draft_pair_count_spec(tmp_path: Path) -> None:
+    left_targets = tmp_path / "left.tsv"
+    right_targets = tmp_path / "right.tsv"
+    reads = tmp_path / "pair.fastq"
+    left_targets.write_text("L0\tACGT\nL1\tTGCA\n", encoding="utf-8")
+    right_targets.write_text("R0\tGGAA\nR1\tCCAT\n", encoding="utf-8")
+    reads.write_text(
+        "".join(
+            f"@r{i}\nNN{'ACGT' if i % 2 == 0 else 'TGCA'}NN{'GGAA' if i % 2 == 0 else 'CCAT'}\n+\nIIIIIIIIIIII\n"
+            for i in range(10)
+        ),
+        encoding="utf-8",
+    )
+    spec = tmp_path / "assay.toml"
+    report = tmp_path / "inference_report.json"
+
+    infer_rc = _run_cli(
+        [
+            "assay",
+            "infer",
+            "--mode",
+            "pair-count",
+            "--assay-type",
+            "generic",
+            "--reads",
+            str(reads),
+            "--left-targets",
+            str(left_targets),
+            "--right-targets",
+            str(right_targets),
+            "--out",
+            str(spec),
+            "--report",
+            str(report),
+        ]
+    )
+    assert infer_rc.returncode == 0, infer_rc.stderr
+
+    draft_text = spec.read_text(encoding="utf-8").replace('status = "ready"', 'status = "draft"', 1)
+    spec.write_text(draft_text, encoding="utf-8")
+    report_before = report.read_text(encoding="utf-8")
+
+    show_rc = _run_cli(["assay", "approve", str(spec), "--show"])
+    assert show_rc.returncode == 0, show_rc.stderr
+    assert "Left window: start=2, length=4, match_rate=100.0%" in show_rc.stdout
+    assert "Right window: start=8, length=4, match_rate=100.0%" in show_rc.stdout
+    assert "Drift from inference_report.json" not in show_rc.stdout
+    assert str(reads) in show_rc.stdout
+    assert spec.read_text(encoding="utf-8") == draft_text
+
+    approve_rc = _run_cli(["assay", "approve", str(spec)])
+    assert approve_rc.returncode == 0, approve_rc.stderr
+    assert 'status = "ready"' in spec.read_text(encoding="utf-8")
+    assert report.read_text(encoding="utf-8") == report_before
+
+
+def test_assay_approve_pair_count_drift_and_paired_reads_display(tmp_path: Path) -> None:
+    spec = _write_paired_pair_spec(tmp_path)
+    spec.write_text('status = "draft"\n' + spec.read_text(encoding="utf-8"), encoding="utf-8")
+    report = tmp_path / "inference_report.json"
+    report.write_text(
+        json.dumps(
+            {
+                "mode": "pair-count",
+                "assay_type": "generic",
+                "status": "draft",
+                "left": {
+                    "chosen": {
+                        "start": 0,
+                        "length": 4,
+                        "orientation": "forward",
+                        "assignment_rate": 1.0,
+                        "score_margin": 0.9,
+                        "unique": 10,
+                        "sampled_reads": 10,
+                    },
+                    "warnings": [],
+                },
+                "right": {
+                    "chosen": {
+                        "start": 0,
+                        "length": 4,
+                        "orientation": "forward",
+                        "assignment_rate": 0.95,
+                        "score_margin": 0.85,
+                        "unique": 19,
+                        "sampled_reads": 20,
+                    },
+                    "warnings": [],
+                },
+                "warnings": [],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    edited = spec.read_text(encoding="utf-8").replace("[left]\nstart = 0", "[left]\nstart = 1", 1)
+    spec.write_text(edited, encoding="utf-8")
+
+    show_rc = _run_cli(["assay", "approve", str(spec), "--show"])
+    assert show_rc.returncode == 0, show_rc.stderr
+    assert "Left window: start=1, length=4\n" in show_rc.stdout
+    assert "Right window: start=0, length=4, match_rate=95.0% (19/20 sampled reads)" in show_rc.stdout
+    assert "Drift from inference_report.json:" in show_rc.stdout
+    assert "left window differs from inference_report.json (active: start=1, length=4; inferred: start=0, length=4)" in show_rc.stdout
+    assert "left_reads" in show_rc.stdout
+    assert "right_reads" in show_rc.stdout
+    assert "pair_R1.fastq" in show_rc.stdout
+    assert "pair_R2.fastq" in show_rc.stdout
+
+
+def test_assay_approve_blocks_pair_count_when_left_or_right_fails_thresholds(tmp_path: Path) -> None:
+    spec = _write_pair_spec(tmp_path)
+    draft_text = 'status = "draft"\n' + spec.read_text(encoding="utf-8")
+    spec.write_text(draft_text, encoding="utf-8")
+    report = tmp_path / "inference_report.json"
+
+    report.write_text(
+        json.dumps(
+            {
+                "mode": "pair-count",
+                "assay_type": "generic",
+                "status": "draft",
+                "left": {
+                    "chosen": {
+                        "start": 0,
+                        "length": 4,
+                        "orientation": "forward",
+                        "assignment_rate": 0.65,
+                        "score_margin": 0.50,
+                    },
+                    "warnings": ["best candidate assignment_rate is below 0.80"],
+                },
+                "right": {
+                    "chosen": {
+                        "start": 4,
+                        "length": 4,
+                        "orientation": "forward",
+                        "assignment_rate": 0.98,
+                        "score_margin": 0.80,
+                    },
+                    "warnings": [],
+                },
+                "warnings": ["best candidate assignment_rate is below 0.80"],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    left_blocked = _run_cli(["assay", "approve", str(spec)])
+    assert left_blocked.returncode == 2
+    assert "refusing to approve" in left_blocked.stderr
+    assert "left best candidate assignment_rate is below 0.80" in left_blocked.stderr
+    assert "right best candidate" not in left_blocked.stderr
+    assert spec.read_text(encoding="utf-8") == draft_text
+
+    report.write_text(
+        json.dumps(
+            {
+                "mode": "pair-count",
+                "assay_type": "generic",
+                "status": "draft",
+                "left": {
+                    "chosen": {
+                        "start": 0,
+                        "length": 4,
+                        "orientation": "forward",
+                        "assignment_rate": 0.96,
+                        "score_margin": 0.70,
+                    },
+                    "warnings": [],
+                },
+                "right": {
+                    "chosen": {
+                        "start": 4,
+                        "length": 4,
+                        "orientation": "forward",
+                        "assignment_rate": 0.92,
+                        "score_margin": 0.04,
+                    },
+                    "warnings": ["best candidate is not well separated from the next candidate"],
+                },
+                "warnings": ["best candidate is not well separated from the next candidate"],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    right_blocked = _run_cli(["assay", "approve", str(spec)])
+    assert right_blocked.returncode == 2
+    assert "refusing to approve" in right_blocked.stderr
+    assert "right best candidate is not well separated" in right_blocked.stderr
+    assert "left best candidate" not in right_blocked.stderr
+    assert spec.read_text(encoding="utf-8") == draft_text
+
+    forced = _run_cli(["assay", "approve", str(spec), "--force"])
+    assert forced.returncode == 0, forced.stderr
+    assert 'status = "ready"' in spec.read_text(encoding="utf-8")
