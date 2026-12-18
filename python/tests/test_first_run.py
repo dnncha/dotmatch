@@ -299,3 +299,81 @@ def test_compare_counts_alias_uses_existing_implementation(monkeypatch):
     monkeypatch.setattr(count_compare, "main", lambda args: calls.append(args) or 1)
     assert entrypoint.main(["compare-counts", "--help"]) == 1
     assert calls == [["--help"]]
+
+
+def test_unified_help_parity_and_section_order(capsys):
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "python")}
+    mod_help = subprocess.run([sys.executable, "-m", "dotmatch", "--help"], env=env, capture_output=True, text=True)
+    cli_help = subprocess.run([sys.executable, "-m", "dotmatch.cli", "--help"], env=env, capture_output=True, text=True)
+    assert entrypoint.main(["--help"]) == 0
+    in_proc_help = capsys.readouterr().out
+
+    assert mod_help.returncode == 0
+    assert cli_help.returncode == 0
+    assert mod_help.stdout == cli_help.stdout == in_proc_help
+
+    examples_idx = mod_help.stdout.index("Examples:")
+    for promoted in (
+        "dotmatch guide-counter count",
+        "dotmatch crispr-count",
+        "dotmatch triage",
+        "dotmatch demo",
+        "dotmatch compare-counts",
+        "dotmatch evaluation-packet",
+        "dotmatch mcp",
+        "dotmatch crispr quickstart",
+        "dotmatch assay approve",
+    ):
+        pos = mod_help.stdout.index(promoted)
+        assert pos < examples_idx, f"{promoted!r} must appear before Examples:"
+
+
+def test_manual_lists_promoted_commands():
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "python")}
+    result = subprocess.run([sys.executable, "-m", "dotmatch", "manual"], env=env, capture_output=True, text=True)
+    assert result.returncode == 0
+    for token in (
+        "guide-counter",
+        "crispr-count",
+        "triage",
+        "demo",
+        "compare-counts",
+        "evaluation-packet",
+        "mcp",
+        "crispr quickstart",
+        "assay approve",
+    ):
+        assert token in result.stdout
+
+
+def test_crispr_namespace_help_and_approve_handoff_subcommands(tmp_path, capsys):
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "python")}
+    crispr_help = subprocess.run([sys.executable, "-m", "dotmatch", "crispr", "--help"], env=env, capture_output=True, text=True)
+    assert crispr_help.returncode == 0
+    for subcmd in ("quickstart", "approve", "handoff"):
+        assert subcmd in crispr_help.stdout
+
+    qs_help = subprocess.run([sys.executable, "-m", "dotmatch", "crispr", "quickstart", "--help"], env=env, capture_output=True, text=True)
+    assert qs_help.returncode == 0
+    assert "--link-reads" in qs_help.stdout
+
+    library, reads = inputs(tmp_path)
+    project = tmp_path / "project"
+    assert entrypoint.main(["crispr", "quickstart", *quick_args(library, reads, project)]) == 0
+    spec = project / "assay.toml"
+    assert 'status = "draft"' in spec.read_text(encoding="utf-8")
+    capsys.readouterr()
+    assert entrypoint.main(["crispr", "approve", str(spec), "--force"]) == 0
+    assert 'status = "ready"' in spec.read_text(encoding="utf-8")
+
+
+def test_demo_html_and_getting_started_use_assay_approve(tmp_path):
+    first_run.run_demo(tmp_path / "demo")
+    demo_html = (tmp_path / "demo" / "index.html").read_text(encoding="utf-8")
+    assert "dotmatch assay approve crispr-screen/assay.toml" in demo_html
+    assert "dotmatch assay approve crispr-screen/assay.toml --start" in demo_html
+    assert "before changing the project from draft to ready" not in demo_html
+
+    getting_started = (ROOT / "docs" / "getting-started.md").read_text(encoding="utf-8")
+    assert "dotmatch assay approve crispr_screen/assay.toml --start" in getting_started
+    assert 'Change `status = "draft"` to `status = "ready"`' not in getting_started

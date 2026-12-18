@@ -8,6 +8,8 @@ import {
   siteAsset,
   pageMetadata,
   publishedVersion,
+  serializeJsonLd,
+  techArticleJsonLd,
 } from "../site-metadata";
 import styles from "../research.module.css";
 import {
@@ -17,15 +19,27 @@ import {
   STATE_LABELS,
   type StateKey,
 } from "../../lib/policy-labels";
+const pageDescription =
+  "Compare exact, radius-one Hamming and best-distance Hamming assignments. View guide counts, read transitions and source artifacts.";
 export const metadata = pageMetadata(
   "Assignment sensitivity | DotMatch",
-  "Compare exact, radius-one Hamming and best-distance Hamming assignments. View guide counts, read transitions and source artifacts.",
+  pageDescription,
   "assignment-sensitivity",
 );
+const structuredData = techArticleJsonLd({
+  path: "assignment-sensitivity",
+  breadcrumbName: "Assignment sensitivity",
+  headline: "Assignment sensitivity",
+  description: pageDescription,
+});
 const modes = POLICY_KEYS.map((mode) => [mode, POLICY_LABELS[mode]] as const);
 export default function SensitivityPage() {
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }}
+      />
       <ResearchHeader />
       <main id="main-content" className={styles.shell}>
         <header className={styles.pageHeader}>

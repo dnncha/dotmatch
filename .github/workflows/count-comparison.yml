@@ -24,7 +24,7 @@ permissions:
 
 concurrency:
   group: installed-count-comparison-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   installed-evaluation:
@@ -35,6 +35,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Build installable candidate
         run: |
           python -m pip install build

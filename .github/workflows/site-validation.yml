@@ -7,9 +7,13 @@ on:
     paths: ['.github/release-request.json', 'app/**', 'lib/library-safety.ts', 'public/**', 'tests/site/**', 'scripts/check_site_assets.mjs', 'scripts/check_site_export.mjs', 'scripts/generate_assignment_demo.py', 'scripts/check_site_browser.py', 'examples/assignment_sensitivity/**', 'python/dotmatch/sensitivity*.py', 'scripts/build_sensitivity_demo.py', 'package*.json', 'next.config.ts', '.github/workflows/site-validation.yml']
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   static-site:
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -19,6 +23,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: .github/workflows/site-validation.yml
       - name: Check the native-generated website example
         run: |
           make shared

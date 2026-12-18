@@ -7,7 +7,10 @@ and reverse-complemented windows) into one local, structured verdict.
 
 from __future__ import annotations
 
+import argparse
+import csv
 import json
+import sys
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -393,3 +396,93 @@ def triage_run(
     )
     report_path.write_text(json.dumps(report.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return report
+
+
+def _format_triage_summary(report: TriageReport) -> str:
+    lines = [
+        f"Triage verdict: {report.verdict}",
+        (
+            f"Reads: {report.read_count} | Targets: {report.target_count} | "
+            f"Exact: {report.exact_assignment_rate:.1%} | "
+            f"Radius k=1: {report.radius_k1_assignment_rate:.1%} | "
+            f"Best k=1: {report.best_k1_assignment_rate:.1%} | "
+            f"Changed: {report.changed_reads}"
+        ),
+    ]
+    if report.findings:
+        lines.append(f"Findings ({len(report.findings)}):")
+        for finding in report.findings:
+            lines.append(f"  [{finding.severity}] {finding.code}: {finding.summary}")
+            lines.append(f"    Action: {finding.recommended_action}")
+    else:
+        lines.append("Findings: none")
+    lines.append(f"Triage report: {report.artifacts['triage_report']}")
+    lines.append(f"Sensitivity report: {report.artifacts['sensitivity_report']}")
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="dotmatch triage",
+        description=(
+            "Run deterministic library collision checks, three-policy sensitivity analysis, "
+            "and offset/orientation diagnostics in one local pass."
+        ),
+    )
+    parser.add_argument("--targets", required=True, help="Target TSV/CSV, optionally gzipped")
+    parser.add_argument("--reads", required=True, help="One FASTQ or FASTQ.gz sample")
+    parser.add_argument(
+        "--target-start",
+        required=True,
+        type=int,
+        help="Zero-based fixed read-window start",
+    )
+    parser.add_argument("--target-length", required=True, type=int, help="Expected target window length")
+    parser.add_argument(
+        "--out-dir",
+        required=True,
+        help="New or empty output directory for triage_report.json and sensitivity/report.html",
+    )
+    parser.add_argument("--sample-label", default="sample", help="Sample label recorded in outputs")
+    parser.add_argument(
+        "--offset-window",
+        type=int,
+        default=8,
+        help="Maximum +/- offset bases to probe for shifted read windows (default: 8)",
+    )
+    parser.add_argument(
+        "--sample-limit",
+        type=int,
+        default=10000,
+        help="Maximum reads to sample for offset/orientation diagnostics (default: 10000)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Print the full triage report as JSON",
+    )
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    try:
+        report = triage_run(
+            targets=args.targets,
+            reads=args.reads,
+            target_start=args.target_start,
+            target_length=args.target_length,
+            out_dir=args.out_dir,
+            sample_label=args.sample_label,
+            offset_window=args.offset_window,
+            sample_limit=args.sample_limit,
+        )
+    except (ValueError, OSError, EOFError, csv.Error, RuntimeError) as exc:
+        print(f"dotmatch triage: {exc}", file=sys.stderr)
+        return 2
+    if args.as_json:
+        print(json.dumps(report.to_dict(), indent=2, sort_keys=True))
+    else:
+        print(_format_triage_summary(report))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

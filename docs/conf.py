@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import re
 
 
@@ -32,6 +33,12 @@ master_doc = "index"
 
 html_theme = "sphinx_rtd_theme"
 html_title = "DotMatch documentation"
+html_baseurl = (
+    os.environ.get("READTHEDOCS_CANONICAL_URL")
+    or "https://dotmatch.readthedocs.io/en/latest/"
+)
+if not html_baseurl.endswith("/"):
+    html_baseurl += "/"
 html_static_path = ["_static"]
 html_extra_path = [
     "llms.txt",

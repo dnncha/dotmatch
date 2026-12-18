@@ -28,6 +28,11 @@ def test_native_bundle_and_all_exported_identities(tmp_path):
     original = (output / "bundle/report.html").read_text()
     assert "Synthetic example — not biological data." in displayed
     assert '<aside role="note"' in displayed and '</aside>' in displayed
+    assert '<meta name="robots" content="noindex, follow">' in displayed
+    assert '<meta name="description" content="' in displayed
+    assert '<link rel="canonical" href="https://dnncha.github.io/dotmatch/assignment-sensitivity/">' in displayed
+    assert 'name="robots"' not in original
+    assert 'rel="canonical"' not in original
     assert displayed != original  # never edit the hash-bound original report
     assert '"source_manifest_checked":true' in displayed
     assert '"source_manifest_checked":false' in original

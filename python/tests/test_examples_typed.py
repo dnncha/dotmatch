@@ -207,8 +207,7 @@ def test_example_script_runs_from_a_clean_process(tmp_path: Path) -> None:
         env=env,
         check=False,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert completed.returncode == 0, completed.stderr

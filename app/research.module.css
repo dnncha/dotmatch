@@ -543,6 +543,66 @@
   overflow-wrap: anywhere;
 }
 
+.partnerList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 160px;
+}
+
+.partnerChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.partnerChip:hover {
+  border-color: var(--green);
+  background: var(--surface);
+}
+
+.distanceBadge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.distanceZero {
+  background: #fdeae8;
+  color: #842621;
+}
+
+.distanceOne {
+  background: #fef3dc;
+  color: #7c4d08;
+}
+
+.distanceTwo {
+  background: #e6f2ee;
+  color: #084738;
+}
+
+.partnerOverflow {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .readout {
   margin: 16px 0;
   line-height: 1.65;
