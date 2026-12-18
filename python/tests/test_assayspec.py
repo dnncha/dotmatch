@@ -2135,7 +2135,6 @@ def test_assay_approve_show_renders_active_edits_and_drift(tmp_path: Path) -> No
     report_path = project / "inference_report.json"
     original_report = report_path.read_text(encoding="utf-8")
 
-    # Unedited spec shows inferred window, match_rate, and no drift note.
     unedited_rc = _run_cli(["assay", "approve", str(spec), "--show"])
     assert unedited_rc.returncode == 0, unedited_rc.stderr
     assert "Inferred window: start=2, length=4, orientation=forward" in unedited_rc.stdout
@@ -2143,7 +2142,6 @@ def test_assay_approve_show_renders_active_edits_and_drift(tmp_path: Path) -> No
     assert "lane1_raw" in unedited_rc.stdout
     assert "Drift from inference_report.json" not in unedited_rc.stdout
 
-    # Edit extract.start, extract.orientation, and samples[0].id in assay.toml.
     edited_text = (
         spec.read_text(encoding="utf-8")
         .replace("start = 2", "start = 5", 1)
@@ -2165,7 +2163,6 @@ def test_assay_approve_show_renders_active_edits_and_drift(tmp_path: Path) -> No
     assert "'lane1_raw'" in show_rc.stdout
     assert "ctrl_rep1" in show_rc.stdout
     assert "reads/lane1_raw.fastq" in show_rc.stdout
-    # --show must never mutate assay.toml or inference_report.json
     assert spec.read_text(encoding="utf-8") == edited_text
     assert report_path.read_text(encoding="utf-8") == original_report
 
@@ -2208,7 +2205,6 @@ def test_assay_approve_valid_draft_pair_count_spec(tmp_path: Path) -> None:
     )
     assert infer_rc.returncode == 0, infer_rc.stderr
 
-    # Force status to draft to exercise human-in-the-loop approval of a valid pair-count spec.
     draft_text = spec.read_text(encoding="utf-8").replace('status = "ready"', 'status = "draft"', 1)
     spec.write_text(draft_text, encoding="utf-8")
     report_before = report.read_text(encoding="utf-8")
@@ -2268,7 +2264,6 @@ def test_assay_approve_pair_count_drift_and_paired_reads_display(tmp_path: Path)
         encoding="utf-8",
     )
 
-    # Edit [left].start from 0 to 1 while keeping [right] unchanged.
     edited = spec.read_text(encoding="utf-8").replace("[left]\nstart = 0", "[left]\nstart = 1", 1)
     spec.write_text(edited, encoding="utf-8")
 
@@ -2290,7 +2285,6 @@ def test_assay_approve_blocks_pair_count_when_left_or_right_fails_thresholds(tmp
     spec.write_text(draft_text, encoding="utf-8")
     report = tmp_path / "inference_report.json"
 
-    # Case 1: left assignment_rate < 0.80 blocks approval and names left.
     report.write_text(
         json.dumps(
             {
@@ -2331,7 +2325,6 @@ def test_assay_approve_blocks_pair_count_when_left_or_right_fails_thresholds(tmp
     assert "right best candidate" not in left_blocked.stderr
     assert spec.read_text(encoding="utf-8") == draft_text
 
-    # Case 2: right score_margin < 0.10 blocks approval and names right.
     report.write_text(
         json.dumps(
             {
@@ -2372,7 +2365,6 @@ def test_assay_approve_blocks_pair_count_when_left_or_right_fails_thresholds(tmp
     assert "left best candidate" not in right_blocked.stderr
     assert spec.read_text(encoding="utf-8") == draft_text
 
-    # Passing --force overrides the block and promotes status to ready.
     forced = _run_cli(["assay", "approve", str(spec), "--force"])
     assert forced.returncode == 0, forced.stderr
     assert 'status = "ready"' in spec.read_text(encoding="utf-8")
