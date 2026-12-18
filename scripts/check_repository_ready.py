@@ -154,8 +154,7 @@ def repository_files(root: Path) -> list[Path]:
     if in_git_worktree(root):
         proc = subprocess.run(
             ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             check=True,
         )
         return [path for item in proc.stdout.split(b"\0") if item and (path := root / item.decode()).is_file()]

@@ -20,7 +20,7 @@ RAW = ROOT / "benchmarks" / "raw" / "public_crispr_edlib_validation.csv"
 
 
 def run_json(cmd: list[str]) -> dict[str, object]:
-    p = subprocess.run(cmd, cwd=ROOT, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.run(cmd, cwd=ROOT, check=False, text=True, capture_output=True)
     if p.returncode != 0:
         raise SystemExit(p.stderr or p.stdout or f"command failed: {' '.join(cmd)}")
     return json.loads(p.stdout)

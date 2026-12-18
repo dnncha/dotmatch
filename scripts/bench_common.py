@@ -295,7 +295,7 @@ def run_synthetic_dotmatch_count(
         sample_qc=sample_qc,
     )
     start = time.perf_counter()
-    proc = runner(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    proc = runner(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
     seconds = time.perf_counter() - start
     mismatches = validation_mismatches(summary, fixture.expected) if summary.exists() else ["summary missing"]
     row: dict[str, str] = {
@@ -363,7 +363,7 @@ def run_public_dotmatch(
         sample_qc=sample_qc,
     )
     start = time.perf_counter()
-    proc = runner(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    proc = runner(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
     seconds = time.perf_counter() - start
     ok = proc.returncode == 0 and summary.exists()
     row = {

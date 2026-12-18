@@ -360,8 +360,7 @@ def _run_cli(args: list[str], *, env: dict[str, str] | None = None) -> subproces
         env=merged_env,
         check=False,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
 
