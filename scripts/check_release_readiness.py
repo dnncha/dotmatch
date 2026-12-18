@@ -285,6 +285,29 @@ def check_sdist_metadata(root: Path, result: ReleaseAudit) -> None:
         result.passed.append("sdist release metadata verified")
 
 
+RELEASE_WORKFLOW_PATHS = (
+    ".github/workflows/release.yml",
+    ".github/workflows/approved-release.yml",
+    ".github/workflows/release-retry.yml",
+)
+_SHA_PIN_RE = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+_USES_LINE_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*([^\s#]+)", flags=re.M)
+
+
+def _check_release_workflow_action_pins(root: Path, result: ReleaseAudit) -> None:
+    for rel_path in RELEASE_WORKFLOW_PATHS:
+        wf_path = root / rel_path
+        if rel_path != ".github/workflows/release.yml" and not wf_path.is_file():
+            continue
+        text = _read(wf_path)
+        for match in _USES_LINE_RE.finditer(text):
+            ref = match.group(1)
+            if not _SHA_PIN_RE.match(ref):
+                result.failures.append(
+                    f"release workflow {rel_path} must pin action to a 40-character commit SHA: {ref}"
+                )
+
+
 def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
     workflow = _read(root / ".github" / "workflows" / "release.yml")
     pyproject = _read(root / "pyproject.toml")
@@ -298,8 +321,10 @@ def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
 
     required_workflow_fragments = [
         "id-token: write",
+        "attestations: write",
         "packages: write",
-        "pypa/gh-action-pypi-publish@release/v1",
+        "actions/attest-build-provenance@",
+        "pypa/gh-action-pypi-publish@",
         "packages-dir: dist-pypi",
         "docker/metadata-action",
         "docker/login-action",
@@ -308,7 +333,7 @@ def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
         "python scripts/check_python_wheel.py --wheel-only --out-dir dist-linux",
         "CIBW_ARCHS_LINUX: \"x86_64 aarch64\"",
         "--require-repaired-linux-architectures x86_64 aarch64",
-        "docker/setup-qemu-action@v4",
+        "docker/setup-qemu-action@",
         "docker buildx build --platform linux/arm64",
         "platforms: linux/amd64,linux/arm64",
         "docker buildx imagetools inspect",
@@ -319,6 +344,7 @@ def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
     for fragment in required_workflow_fragments:
         if fragment not in workflow:
             result.failures.append(f"release workflow missing {fragment}")
+    _check_release_workflow_action_pins(root, result)
     required_cibuildwheel_fragments = [
         "cp39-manylinux_aarch64",
         "cp312-manylinux_aarch64",
@@ -373,6 +399,12 @@ def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
             result.failures.append("release workflow preflight job must run make python-package-test")
     if "needs: [preflight]" not in container_job:
         result.failures.append("container publish job must depend on preflight")
+    if "attestations: write" not in container_job:
+        result.failures.append("release workflow container job must request attestations: write")
+    if "id-token: write" not in container_job:
+        result.failures.append("release workflow container job must request id-token: write")
+    if "actions/attest-build-provenance@" not in container_job:
+        result.failures.append("release workflow container job must attest container image build provenance")
     if "python scripts/check_python_wheel.py --sdist-only --out-dir dist" not in sdist_job:
         result.failures.append("release workflow sdist job must verify the PyPI source distribution artifact")
     if "Publish PyPI sdist, macOS wheel, and repaired Linux wheels" not in pypi_job:
@@ -387,6 +419,12 @@ def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
         result.failures.append("PyPI publish job must download sdist, macOS wheel, and repaired Linux wheel artifacts")
     if "needs: [preflight, wheel, sdist, linux-repaired-wheels]" not in github_release_job:
         result.failures.append("GitHub release job must depend on preflight, wheels, sdist, and repaired Linux wheels")
+    if "attestations: write" not in github_release_job:
+        result.failures.append("release workflow github-release job must request attestations: write")
+    if "id-token: write" not in github_release_job:
+        result.failures.append("release workflow github-release job must request id-token: write")
+    if "actions/attest-build-provenance@" not in github_release_job:
+        result.failures.append("release workflow github-release job must attest release artifact build provenance")
 
     required_labels = [
         "org.opencontainers.image.title",
