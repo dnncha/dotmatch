@@ -1668,25 +1668,26 @@ static int collect_k2_first_edit_code(uint64_t code, size_t len, void *ctx) {
     return 0;
 }
 
-static int index_visit_k2_pigeonhole_candidates(const qdaln_index *index, const char *read, size_t read_len,
-                                                uint64_t read_code, candidate_seen *seen,
-                                                qdaln_match_result *result, int *best_tie_count,
-                                                qdaln_index_stats *stats, int stop_on_ambiguous) {
+static int index_visit_pigeonhole_candidates(const qdaln_index *index, const char *read, size_t read_len,
+                                             uint64_t read_code, int k, size_t n_seeds,
+                                             size_t min_pigeonhole_len, candidate_seen *seen,
+                                             qdaln_match_result *result, int *best_tie_count,
+                                             qdaln_index_stats *stats, int stop_on_ambiguous) {
     if (!index->hamming_seed_ready || index->hamming_seed_hash_cap == 0) return 0;
-    size_t min_len = read_len > 2 ? read_len - 2 : 0;
-    if (min_len < 12) min_len = 12;
-    size_t max_len = read_len + 2 <= 32 ? read_len + 2 : 32;
+    size_t min_len = read_len > (size_t)k ? read_len - (size_t)k : 0;
+    if (min_len < min_pigeonhole_len) min_len = min_pigeonhole_len;
+    size_t max_len = read_len + (size_t)k <= 32 ? read_len + (size_t)k : 32;
     if (min_len > max_len) return 0;
 
     for (size_t target_len = min_len; target_len <= max_len; ++target_len) {
         if (((index->encodable_len_mask >> target_len) & 1ULL) == 0) continue;
         int delta = (int)read_len - (int)target_len;
         int abs_delta = delta < 0 ? -delta : delta;
-        int slack = (2 - abs_delta) / 2;
-        for (size_t seed_id = 0; seed_id < 3; ++seed_id) {
+        int slack = (k - abs_delta) / 2;
+        for (size_t seed_id = 0; seed_id < n_seeds; ++seed_id) {
             size_t s_i = 0;
             size_t seed_len = 0;
-            hamming_seed_partition(target_len, 3, seed_id, &s_i, &seed_len);
+            hamming_seed_partition(target_len, n_seeds, seed_id, &s_i, &seed_len);
             if (seed_len > read_len) continue;
             int a = (int)s_i;
             int b = a + delta;
@@ -1697,7 +1698,7 @@ static int index_visit_k2_pigeonhole_candidates(const qdaln_index *index, const 
             if (r_min < 0) r_min = 0;
             int max_valid_r = (int)(read_len - seed_len);
             if (r_max > max_valid_r) r_max = max_valid_r;
-            unsigned char seed_key = hamming_seed_key(3, seed_id);
+            unsigned char seed_key = hamming_seed_key(n_seeds, seed_id);
             for (int r_start = r_min; r_start <= r_max; ++r_start) {
                 uint64_t seed_code = code_segment_qd(read_code, (size_t)r_start, seed_len);
                 size_t slot = hamming_seed_hash(seed_code, seed_len, seed_key, index->hamming_seed_hash_cap);
@@ -1707,7 +1708,7 @@ static int index_visit_k2_pigeonhole_candidates(const qdaln_index *index, const 
                         entry->code != seed_code || entry->target_len != (unsigned char)target_len) {
                         continue;
                     }
-                    if (index_verify_seed_candidate(index, entry->target_index, seen, read, read_len, 2,
+                    if (index_verify_seed_candidate(index, entry->target_index, seen, read, read_len, k,
                                                     result, best_tie_count, stats) != 0) {
                         return -1;
                     }
@@ -1763,8 +1764,8 @@ static int index_assign_neighbor_two_impl(const qdaln_index *index, const char *
     if (stop_on_ambiguous && result->best_distance == 0) goto done;
 
     int remaining_stop = stop_once_tied_within(stop_on_ambiguous, 1);
-    rc = index_visit_k2_pigeonhole_candidates(index, read, read_len, read_code, &seen, result,
-                                              &best_tie_count, stats, remaining_stop);
+    rc = index_visit_pigeonhole_candidates(index, read, read_len, read_code, 2, 3, 12, &seen, result,
+                                           &best_tie_count, stats, remaining_stop);
     if (rc < 0) {
         candidate_seen_free(&seen);
         return 0;
@@ -1825,6 +1826,67 @@ static int index_assign_neighbor_two(const qdaln_index *index, const char *read,
                                      uint64_t read_code, qdaln_match_result *result,
                                      qdaln_index_stats *stats) {
     return index_assign_neighbor_two_impl(index, read, read_len, read_code, result, stats, 0);
+}
+
+static int index_assign_neighbor_three_impl(const qdaln_index *index, const char *read, size_t read_len,
+                                            uint64_t read_code, qdaln_match_result *result,
+                                            qdaln_index_stats *stats, int stop_on_ambiguous) {
+    if (index->n_targets == 0) {
+        *result = empty_match_result(QDALN_MATCH_NONE);
+        return 1;
+    }
+
+    size_t min_len = read_len > 3 ? read_len - 3 : 0;
+    size_t max_len = read_len + 3 <= 32 ? read_len + 3 : 32;
+    if (min_len < 16) {
+        size_t short_max = max_len < 15 ? max_len : 15;
+        uint64_t short_mask = 0;
+        for (size_t target_len = min_len; target_len <= short_max; ++target_len) {
+            short_mask |= UINT64_C(1) << target_len;
+        }
+        if ((index->encodable_len_mask & short_mask) != 0) return 0;
+    }
+
+    candidate_seen seen;
+    candidate_seen_init(&seen);
+    int best_tie_count = 0;
+    *result = empty_match_result(QDALN_MATCH_NONE);
+
+    if (((index->encodable_len_mask >> read_len) & 1ULL) != 0) {
+        if (index_visit_exact_seed_candidates(index, read_code, read_len, &seen, read, read_len, 3, result,
+                                              &best_tie_count, stats, stop_on_ambiguous) != 0) {
+            candidate_seen_free(&seen);
+            return 0;
+        }
+        if (stop_on_ambiguous && result->best_distance == 0) goto done;
+    }
+
+    int remaining_stop = stop_once_tied_within(stop_on_ambiguous, 1);
+    int rc = index_visit_pigeonhole_candidates(index, read, read_len, read_code, 3, 4, 16, &seen, result,
+                                               &best_tie_count, stats, remaining_stop);
+    if (rc < 0) {
+        candidate_seen_free(&seen);
+        return 0;
+    }
+    if (rc > 0) goto done;
+
+    rc = index_scan_nonencodable_seed_candidates(index, &seen, read, read_len, 3, result, &best_tie_count,
+                                                 stats, remaining_stop);
+    if (rc < 0) {
+        candidate_seen_free(&seen);
+        return 0;
+    }
+
+done:
+    index_finalize_result(result, best_tie_count);
+    candidate_seen_free(&seen);
+    return 1;
+}
+
+static int index_assign_neighbor_three(const qdaln_index *index, const char *read, size_t read_len,
+                                       uint64_t read_code, qdaln_match_result *result,
+                                       qdaln_index_stats *stats) {
+    return index_assign_neighbor_three_impl(index, read, read_len, read_code, result, stats, 0);
 }
 
 static int index_assign_single_unknown_two(const qdaln_index *index, const char *read, size_t read_len,
@@ -2431,6 +2493,7 @@ static int index_assign_fast_one(const qdaln_index *index, const char *read, siz
 
     if (k == 1) return index_assign_neighbor_one(index, read, read_len, read_code, result, stats);
     if (k == 2) return index_assign_neighbor_two(index, read, read_len, read_code, result, stats);
+    if (k == 3) return index_assign_neighbor_three(index, read, read_len, read_code, result, stats);
 
     return 0;
 }
@@ -2481,7 +2544,7 @@ int qdaln_index_assign_status_stats(const qdaln_index *index, const char *const 
         stats->candidates_verified = 0;
     }
 
-    if (k != 1 && k != 2) {
+    if (k != 1 && k != 2 && k != 3) {
         return qdaln_index_assign_stats(index, reads, read_lens, n_reads, k, results, stats);
     }
 
@@ -2492,6 +2555,16 @@ int qdaln_index_assign_status_stats(const qdaln_index *index, const char *const 
         }
         uint64_t read_code = 0;
         if (!dna2_code(reads[i], read_lens[i], &read_code)) {
+            if (k == 3) {
+                if (stats != NULL) {
+                    stats->candidates_considered += index->n_targets;
+                    stats->candidates_verified += index->n_targets;
+                }
+                int rc = qdaln_match_many(&reads[i], &read_lens[i], 1, (const char *const *)index->targets,
+                                          index->target_lens, index->n_targets, k, &results[i]);
+                if (rc != 0) return rc;
+                continue;
+            }
             if (k == 2) {
                 if (!index_assign_single_unknown_two(index, reads[i], read_lens[i], &results[i], stats, 1) &&
                     !index_assign_fast_one(index, reads[i], read_lens[i], k, &results[i], stats)) {
@@ -2506,6 +2579,18 @@ int qdaln_index_assign_status_stats(const qdaln_index *index, const char *const 
                 continue;
             }
             if (!index_assign_single_unknown_one(index, reads[i], read_lens[i], &results[i], stats, 1)) {
+                if (stats != NULL) {
+                    stats->candidates_considered += index->n_targets;
+                    stats->candidates_verified += index->n_targets;
+                }
+                int rc = qdaln_match_many(&reads[i], &read_lens[i], 1, (const char *const *)index->targets,
+                                          index->target_lens, index->n_targets, k, &results[i]);
+                if (rc != 0) return rc;
+            }
+            continue;
+        }
+        if (k == 3) {
+            if (!index_assign_neighbor_three_impl(index, reads[i], read_lens[i], read_code, &results[i], stats, 1)) {
                 if (stats != NULL) {
                     stats->candidates_considered += index->n_targets;
                     stats->candidates_verified += index->n_targets;

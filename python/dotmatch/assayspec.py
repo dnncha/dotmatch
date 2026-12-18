@@ -472,7 +472,7 @@ def run_assay_plan(plan: AssayPlan, *, skip_audit: bool = False) -> int:
         print(f"dotmatch assay: {exc}", file=sys.stderr)
         return 2
     manifest["native_cli"] = str(native)
-    version = subprocess.run([str(native), "--version"], check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    version = subprocess.run([str(native), "--version"], check=False, text=True, capture_output=True)
     manifest["native_version"] = version.stdout.strip() if version.returncode == 0 else ""
 
     for step in plan.steps:
@@ -481,7 +481,7 @@ def run_assay_plan(plan: AssayPlan, *, skip_audit: bool = False) -> int:
         if step.name.startswith("audit"):
             Path(step.argv[-1]).parent.mkdir(parents=True, exist_ok=True)
         argv = _resolve_native(step.argv, native)
-        result = subprocess.run(argv, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(argv, check=False, text=True, capture_output=True)
         command_record = {
             "name": step.name,
             "argv": argv,
@@ -742,40 +742,228 @@ def _load_spec_inference_report(assay: AssaySpec) -> tuple[dict[str, Any] | None
     return data, report_path
 
 
+def _format_match_rate(chosen: Mapping[str, Any]) -> str | None:
+    if "assignment_rate" not in chosen:
+        return None
+    rate_pct = float(chosen["assignment_rate"]) * 100.0
+    if "unique" in chosen and "sampled_reads" in chosen:
+        return f"match_rate={rate_pct:.1f}% ({int(chosen['unique'])}/{int(chosen['sampled_reads'])} sampled reads)"
+    return f"match_rate={rate_pct:.1f}%"
+
+
+def _window_matches_chosen(
+    start: Any,
+    length: Any,
+    orientation: str,
+    chosen: Mapping[str, Any],
+) -> bool:
+    chosen_orientation = str(chosen.get("orientation") or "forward")
+    return (
+        start == chosen.get("start")
+        and length == chosen.get("length")
+        and orientation == chosen_orientation
+    )
+
+
+def _format_window_coords(
+    start: Any,
+    length: Any,
+    orientation: str | None = None,
+) -> str:
+    parts = [f"start={start}", f"length={length}"]
+    if orientation is not None:
+        parts.append(f"orientation={orientation}")
+    return ", ".join(parts)
+
+
+def _collect_sample_drift(
+    assay: AssaySpec,
+    report: Mapping[str, Any] | None,
+) -> list[str]:
+    if not isinstance(report, Mapping):
+        return []
+    raw_samples = report.get("samples")
+    if not isinstance(raw_samples, list) or not raw_samples:
+        return []
+    inferred_rows = [
+        (str(entry.get("sample_id", "")), str(entry.get("fastq", "")))
+        for entry in raw_samples
+        if isinstance(entry, Mapping)
+    ]
+    if not inferred_rows:
+        return []
+
+    drift: list[str] = []
+    if assay.mode == "count":
+        raw_active = assay.data.get("samples")
+        if not isinstance(raw_active, list):
+            return []
+        active_rows = [
+            (str(entry.get("id", "")), str(entry.get("fastq", "")))
+            for entry in raw_active
+            if isinstance(entry, Mapping)
+        ]
+        if active_rows == inferred_rows:
+            return []
+        if len(active_rows) != len(inferred_rows):
+            drift.append(
+                f"samples differ from inference_report.json "
+                f"(active: {len(active_rows)} sample(s); inferred: {len(inferred_rows)} sample(s))"
+            )
+            return drift
+        for idx, ((act_id, act_fastq), (inf_id, inf_fastq)) in enumerate(zip(active_rows, inferred_rows)):
+            if act_id != inf_id and act_fastq == inf_fastq:
+                drift.append(
+                    f"samples[{idx}].id differs from inference_report.json "
+                    f"(active: {act_id!r}; inferred: {inf_id!r})"
+                )
+            elif act_id == inf_id and act_fastq != inf_fastq:
+                drift.append(
+                    f"samples[{idx}].fastq differs from inference_report.json "
+                    f"(active: {act_fastq!r}; inferred: {inf_fastq!r})"
+                )
+            elif act_id != inf_id and act_fastq != inf_fastq:
+                drift.append(
+                    f"samples[{idx}] differs from inference_report.json "
+                    f"(active: id={act_id!r}, fastq={act_fastq!r}; inferred: sample_id={inf_id!r}, fastq={inf_fastq!r})"
+                )
+    elif assay.mode == "demux":
+        active_reads = assay.data.get("reads")
+        if active_reads is not None:
+            inferred_fastq = inferred_rows[0][1]
+            if str(active_reads) != inferred_fastq:
+                drift.append(
+                    f"reads differs from inference_report.json "
+                    f"(active: {str(active_reads)!r}; inferred: {inferred_fastq!r})"
+                )
+    return drift
+
+
 def format_inference_review_summary(
     report: Mapping[str, Any] | None,
     *,
     assay: AssaySpec | None = None,
 ) -> str:
-    """Format inferred window, warnings, and sample-to-FASTQ mapping for CLI review."""
+    """Format active/inferred windows, drift notes, warnings, and sample-to-FASTQ mapping for CLI review."""
     lines: list[str] = []
-    chosen = report.get("chosen") if isinstance(report, Mapping) else None
-    if isinstance(chosen, Mapping) and "start" in chosen and "length" in chosen:
-        orientation = str(chosen.get("orientation") or "forward")
-        parts = [
-            f"start={chosen['start']}",
-            f"length={chosen['length']}",
-            f"orientation={orientation}",
-        ]
-        if "assignment_rate" in chosen:
-            rate_pct = float(chosen["assignment_rate"]) * 100.0
-            if "unique" in chosen and "sampled_reads" in chosen:
-                parts.append(
-                    f"match_rate={rate_pct:.1f}% ({int(chosen['unique'])}/{int(chosen['sampled_reads'])} sampled reads)"
+    drift_notes: list[str] = []
+
+    if assay is not None:
+        if assay.mode == "pair-count":
+            for side in ("left", "right"):
+                label = side.capitalize()
+                side_table = assay.data.get(side)
+                if not isinstance(side_table, Mapping):
+                    lines.append(f"{label} window: unavailable")
+                    continue
+                start = side_table.get("start", "?")
+                length = side_table.get("length", "?")
+                has_orientation = "orientation" in side_table
+                orientation = str(side_table.get("orientation") or "forward")
+                display_orientation = orientation if has_orientation else None
+                parts = [f"start={start}", f"length={length}"]
+                if display_orientation is not None:
+                    parts.append(f"orientation={display_orientation}")
+
+                side_report = report.get(side) if isinstance(report, Mapping) else None
+                side_chosen = side_report.get("chosen") if isinstance(side_report, Mapping) else None
+                if report is None:
+                    lines.append(f"{label} window (no inference_report.json): " + ", ".join(parts))
+                elif isinstance(side_chosen, Mapping) and "start" in side_chosen and "length" in side_chosen:
+                    if _window_matches_chosen(start, length, orientation, side_chosen):
+                        match_rate = _format_match_rate(side_chosen)
+                        if match_rate is not None:
+                            parts.append(match_rate)
+                    else:
+                        chosen_orientation = str(side_chosen.get("orientation") or "forward")
+                        show_orient = has_orientation or orientation != chosen_orientation
+                        active_desc = _format_window_coords(start, length, orientation if show_orient else None)
+                        inferred_desc = _format_window_coords(
+                            side_chosen["start"],
+                            side_chosen["length"],
+                            chosen_orientation if show_orient else None,
+                        )
+                        drift_notes.append(
+                            f"{side} window differs from inference_report.json "
+                            f"(active: {active_desc}; inferred: {inferred_desc})"
+                        )
+                    lines.append(f"{label} window: " + ", ".join(parts))
+                else:
+                    lines.append(f"{label} window: " + ", ".join(parts))
+        elif isinstance(assay.data.get("extract"), Mapping):
+            extract = assay.data["extract"]
+            start = extract.get("start", "?")
+            length = extract.get("length", "?")
+            orientation = str(extract.get("orientation") or "forward")
+            parts = [
+                f"start={start}",
+                f"length={length}",
+                f"orientation={orientation}",
+            ]
+            chosen = report.get("chosen") if isinstance(report, Mapping) else None
+            if report is None:
+                lines.append(
+                    f"Configured window (no inference_report.json): {', '.join(parts)}"
                 )
+            elif isinstance(chosen, Mapping) and "start" in chosen and "length" in chosen:
+                if _window_matches_chosen(start, length, orientation, chosen):
+                    match_rate = _format_match_rate(chosen)
+                    if match_rate is not None:
+                        parts.append(match_rate)
+                    lines.append("Inferred window: " + ", ".join(parts))
+                else:
+                    chosen_orientation = str(chosen.get("orientation") or "forward")
+                    lines.append("Active window: " + ", ".join(parts))
+                    drift_notes.append(
+                        f"extract window differs from inference_report.json "
+                        f"(active: {_format_window_coords(start, length, orientation)}; "
+                        f"inferred: {_format_window_coords(chosen['start'], chosen['length'], chosen_orientation)})"
+                    )
             else:
-                parts.append(f"match_rate={rate_pct:.1f}%")
-        lines.append("Inferred window: " + ", ".join(parts))
-    elif assay is not None and isinstance(assay.data.get("extract"), Mapping):
-        extract = assay.data["extract"]
-        orientation = str(extract.get("orientation") or "forward")
-        start = extract.get("start", "?")
-        length = extract.get("length", "?")
-        lines.append(
-            f"Configured window (no inference_report.json): start={start}, length={length}, orientation={orientation}"
-        )
+                lines.append("Active window: " + ", ".join(parts))
+        else:
+            lines.append("Active window: unavailable")
     else:
-        lines.append("Inferred window: unavailable")
+        report_mode = str(report.get("mode") or "") if isinstance(report, Mapping) else ""
+        if report_mode == "pair-count" and isinstance(report, Mapping):
+            for side in ("left", "right"):
+                label = side.capitalize()
+                side_report = report.get(side)
+                side_chosen = side_report.get("chosen") if isinstance(side_report, Mapping) else None
+                if isinstance(side_chosen, Mapping) and "start" in side_chosen and "length" in side_chosen:
+                    parts = [
+                        f"start={side_chosen['start']}",
+                        f"length={side_chosen['length']}",
+                    ]
+                    match_rate = _format_match_rate(side_chosen)
+                    if match_rate is not None:
+                        parts.append(match_rate)
+                    lines.append(f"{label} window: " + ", ".join(parts))
+                else:
+                    lines.append(f"{label} window: unavailable")
+        else:
+            chosen = report.get("chosen") if isinstance(report, Mapping) else None
+            if isinstance(chosen, Mapping) and "start" in chosen and "length" in chosen:
+                orientation = str(chosen.get("orientation") or "forward")
+                parts = [
+                    f"start={chosen['start']}",
+                    f"length={chosen['length']}",
+                    f"orientation={orientation}",
+                ]
+                match_rate = _format_match_rate(chosen)
+                if match_rate is not None:
+                    parts.append(match_rate)
+                lines.append("Inferred window: " + ", ".join(parts))
+            else:
+                lines.append("Inferred window: unavailable")
+
+    if assay is not None:
+        drift_notes.extend(_collect_sample_drift(assay, report))
+
+    if drift_notes:
+        lines.append("Drift from inference_report.json:")
+        for note in drift_notes:
+            lines.append(f"  - {note}")
 
     raw_warnings = report.get("warnings", []) if isinstance(report, Mapping) else []
     warnings = [str(item) for item in raw_warnings] if isinstance(raw_warnings, list) else []
@@ -793,32 +981,74 @@ def format_inference_review_summary(
         lines.append("Warnings: none")
 
     sample_rows: list[tuple[str, str]] = []
-    raw_samples = report.get("samples", []) if isinstance(report, Mapping) else []
-    if isinstance(raw_samples, list) and raw_samples:
-        for entry in raw_samples:
-            if isinstance(entry, Mapping):
-                sample_rows.append((str(entry.get("sample_id", "")), str(entry.get("fastq", ""))))
-    elif assay is not None:
-        if isinstance(assay.data.get("samples"), list):
+    section_label = "Samples"
+    col_label = "sample_id"
+    if assay is not None:
+        if assay.mode == "count" and isinstance(assay.data.get("samples"), list):
             for entry in assay.data["samples"]:
                 if isinstance(entry, Mapping):
                     sample_rows.append((str(entry.get("id", "")), str(entry.get("fastq", ""))))
-        elif assay.data.get("reads"):
-            sample_rows.append(("sample", str(assay.data["reads"])))
+        elif assay.mode in {"demux", "pair-count"}:
+            section_label = "Inputs"
+            col_label = "input"
+            if assay.data.get("reads"):
+                sample_rows.append(("reads", str(assay.data["reads"])))
+            else:
+                if assay.data.get("left_reads"):
+                    sample_rows.append(("left_reads", str(assay.data["left_reads"])))
+                if assay.data.get("right_reads"):
+                    sample_rows.append(("right_reads", str(assay.data["right_reads"])))
+    if not sample_rows:
+        raw_samples = report.get("samples", []) if isinstance(report, Mapping) else []
+        if isinstance(raw_samples, list) and raw_samples:
+            section_label = "Samples"
+            col_label = "sample_id"
+            for entry in raw_samples:
+                if isinstance(entry, Mapping):
+                    sample_rows.append((str(entry.get("sample_id", "")), str(entry.get("fastq", ""))))
 
     if sample_rows:
-        id_width = max(len("sample_id"), max(len(sample_id) for sample_id, _ in sample_rows))
-        lines.append(f"Samples ({len(sample_rows)}):")
-        lines.append(f"  {'sample_id'.ljust(id_width)}  fastq")
+        id_width = max(len(col_label), max(len(sample_id) for sample_id, _ in sample_rows))
+        lines.append(f"{section_label} ({len(sample_rows)}):")
+        lines.append(f"  {col_label.ljust(id_width)}  fastq")
         for sample_id, fastq in sample_rows:
             lines.append(f"  {sample_id.ljust(id_width)}  {fastq}")
     else:
-        lines.append("Samples (0): none")
+        lines.append(f"{section_label} (0): none")
 
     return "\n".join(lines)
 
 
-def _blocking_inference_errors(report: Mapping[str, Any] | None) -> list[str]:
+def _validate_chosen_window(
+    chosen: Any,
+    *,
+    side: str | None = None,
+) -> list[str]:
+    reasons: list[str] = []
+    prefix = f"{side} " if side else ""
+    if not isinstance(chosen, Mapping) or "start" not in chosen or "length" not in chosen:
+        if side:
+            reasons.append(f"inference_report.json has no {side} chosen window")
+        else:
+            reasons.append("inference_report.json has no chosen window")
+        return reasons
+    if "assignment_rate" in chosen and float(chosen["assignment_rate"]) < 0.80:
+        reasons.append(
+            f"{prefix}best candidate assignment_rate is below 0.80 ({float(chosen['assignment_rate']) * 100.0:.1f}%)"
+        )
+    if "score_margin" in chosen and float(chosen["score_margin"]) < 0.10:
+        reasons.append(
+            f"{prefix}best candidate is not well separated from the next candidate "
+            f"(score_margin={float(chosen['score_margin']):.3f})"
+        )
+    return reasons
+
+
+def _blocking_inference_errors(
+    report: Mapping[str, Any] | None,
+    *,
+    mode: str | None = None,
+) -> list[str]:
     if report is None:
         return []
     reasons: list[str] = []
@@ -828,14 +1058,14 @@ def _blocking_inference_errors(report: Mapping[str, Any] | None) -> list[str]:
             text = str(item).strip()
             if text:
                 reasons.append(text)
-    chosen = report.get("chosen")
-    if not isinstance(chosen, Mapping) or "start" not in chosen or "length" not in chosen:
-        reasons.append("inference_report.json has no chosen window")
+    effective_mode = mode if mode is not None else str(report.get("mode") or "")
+    if effective_mode == "pair-count":
+        for side in ("left", "right"):
+            side_report = report.get(side)
+            side_chosen = side_report.get("chosen") if isinstance(side_report, Mapping) else None
+            reasons.extend(_validate_chosen_window(side_chosen, side=side))
     else:
-        if "assignment_rate" in chosen and float(chosen["assignment_rate"]) < 0.80:
-            reasons.append(f"best candidate assignment_rate is below 0.80 ({float(chosen['assignment_rate']) * 100.0:.1f}%)")
-        if "score_margin" in chosen and float(chosen["score_margin"]) < 0.10:
-            reasons.append(f"best candidate is not well separated from the next candidate (score_margin={float(chosen['score_margin']):.3f})")
+        reasons.extend(_validate_chosen_window(report.get("chosen")))
     raw_warnings = report.get("warnings")
     if isinstance(raw_warnings, list):
         for item in raw_warnings:
@@ -914,7 +1144,7 @@ def _command_assay_approve(
             print("No files modified. Status is already ready.")
         return 0
     if assay.status == "draft":
-        blocking = _blocking_inference_errors(report)
+        blocking = _blocking_inference_errors(report, mode=assay.mode)
         if blocking and not force:
             print(f"{spec_label}: refusing to approve due to blocking inference issues:", file=sys.stderr)
             for reason in blocking:
@@ -1927,8 +2157,7 @@ def _autopsy_count(assay: AssaySpec, native: Path, out_dir: Path, findings: list
         _resolve_native(_audit_cmd(_spec_path(assay, "targets"), audit_dir, assay.k), native),
         check=False,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     _add_audit_findings(audit_dir / "audit_summary.json", findings, "targets")
     for sample in _samples(assay.data):
@@ -1957,7 +2186,7 @@ def _autopsy_count(assay: AssaySpec, native: Path, out_dir: Path, findings: list
             "--out",
             str(top),
         ]
-        subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(cmd, check=False, text=True, capture_output=True)
         _add_top_unmatched_findings(top, findings, sample_id)
 
 
@@ -1971,8 +2200,7 @@ def _autopsy_demux(assay: AssaySpec, native: Path, out_dir: Path, findings: list
         _resolve_native(_audit_cmd(_spec_path(assay, "barcodes"), audit_dir, assay.k), native),
         check=False,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     _add_audit_findings(audit_dir / "audit_summary.json", findings, "barcodes")
     length = extract["length"]
@@ -1986,7 +2214,7 @@ def _autopsy_demux(assay: AssaySpec, native: Path, out_dir: Path, findings: list
         "--target-start", str(extract["start"]), "--target-length", str(length), "--k", str(min(int(assignment.get("k", 1)), 1)),
         "--offset-window", "5", "--top", "100", "--out", str(top),
     ]
-    subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    subprocess.run(cmd, check=False, text=True, capture_output=True)
     _add_top_unmatched_findings(top, findings, "reads")
 
 
@@ -2003,8 +2231,7 @@ def _autopsy_pair(assay: AssaySpec, native: Path, out_dir: Path, findings: list[
             _resolve_native(_audit_cmd(_spec_path(assay, target_key), audit_dir, assay.k), native),
             check=False,
             text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
         )
         _add_audit_findings(audit_dir / "audit_summary.json", findings, side)
         extract = _table(assay.data, extract_key)
@@ -2016,7 +2243,7 @@ def _autopsy_pair(assay: AssaySpec, native: Path, out_dir: Path, findings: list[
             "--target-start", str(extract["start"]), "--target-length", str(extract["length"]), "--k", str(min(int(assignment.get("k", 1)), 1)),
             "--offset-window", "5", "--top", "100", "--out", str(top),
         ]
-        subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(cmd, check=False, text=True, capture_output=True)
         _add_top_unmatched_findings(top, findings, side)
 
 
@@ -3007,7 +3234,7 @@ def _preflight_for_assay_start(plan: AssayPlan) -> str:
             continue
         Path(step.argv[-1]).parent.mkdir(parents=True, exist_ok=True)
         argv = _resolve_native(step.argv, native)
-        result = subprocess.run(argv, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(argv, check=False, text=True, capture_output=True)
         manifest["commands"].append(
             {
                 "name": step.name,

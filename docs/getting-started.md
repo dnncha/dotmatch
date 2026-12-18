@@ -52,10 +52,12 @@ dotmatch crispr quickstart \
   --out crispr_screen/
 ```
 
-Inspect `crispr_screen/inference_report.json` and `crispr_screen/assay.toml` to confirm the read window, orientation, library, and sample files. Change `status = "draft"` to `status = "ready"` in `assay.toml`, then run the count and build a raw-FASTQ-free handoff bundle:
+Inspect `crispr_screen/inference_report.json` and `crispr_screen/assay.toml` to confirm the read window, orientation, library, and sample files. Approve the reviewed spec and start the count, then build a raw-FASTQ-free handoff bundle:
 
 ```bash
-dotmatch assay start crispr_screen/assay.toml
+dotmatch assay approve crispr_screen/assay.toml --start
+# Or approve without starting immediately:
+# dotmatch assay approve crispr_screen/assay.toml
 
 # Package config, QC, methods, and checksums without raw FASTQs:
 dotmatch assay handoff crispr_screen/assay.toml

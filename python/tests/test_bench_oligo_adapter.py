@@ -125,7 +125,7 @@ def test_public_benchmark_rows_require_metadata_and_include_exact_baseline(tmp_p
         encoding="utf-8",
     )
 
-    def fake_run(cmd, cwd, stdout, stderr, text, check):
+    def fake_run(cmd, cwd, capture_output, text, check):
         assert "--target-start" in cmd
         assert "229" in cmd
         out_summary = tmp_path / (
