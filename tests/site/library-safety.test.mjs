@@ -68,17 +68,21 @@ test('parser supports 3-column headerless tables and # comments between rows',()
   ]);
 });
 test('parser fails closed on ambiguous headers, half headers, mismatched widths, and >3 headerless columns',()=>{
-  for (const text of [
-    'id,sgrna,sequence\na,b,ACGTACGT',
-    'id,sequence,guide_seq\na,ACGTACGT,ACGTACGT',
-    'id,sequence,gene,gene_symbol\na,ACGTACGT,G1,G2',
-    'sequence\tgene\nACGTACGT\tG1',
-    'target_id\tgene\na\tG1',
-    'target_id,sequence,note,note\na,ACGTACGT,x,y',
-    'target_id,sequence,\na,ACGTACGT,x',
-    'target_id\tsequence\na\tACGTACGT\nb\tTGCATGCA\textra',
-    'a\tACGTACGT\tG1\textra',
-  ]) assert.throws(() => parseLibrary(text), undefined, JSON.stringify(text));
+  const cases = [
+    ['id,sgrna,sequence\na,b,ACGTACGT', /^Error: Line 1: header contains multiple ID \(id, sgrna\) columns\./],
+    ['id,sequence,guide_seq\na,ACGTACGT,ACGTACGT', /^Error: Line 1: header contains multiple sequence \(sequence, guide_seq\) columns\./],
+    ['id,sequence,gene,gene_symbol\na,ACGTACGT,G1,G2', /^Error: Line 1: header contains multiple gene \(gene, gene_symbol\) columns\./],
+    ['# leading comment\n\nID,sgRNA,Sequence,Guide_Seq\na,b,ACGTACGT,ACGTACGT', /^Error: Line 3: header contains multiple ID \(ID, sgRNA\); sequence \(Sequence, Guide_Seq\) columns\./],
+    ['sequence\tgene\nACGTACGT\tG1', /^Error: Line 1: header matches sequence column \(sequence\), but is missing an ID column\./],
+    ['# comment\n\nTarget_ID\tgene\na\tG1', /^Error: Line 3: header matches ID column \(Target_ID\), but is missing a sequence column\./],
+    ['target_id,sequence,note,note\na,ACGTACGT,x,y', /^Error: Line 1: header contains duplicate column name \(note\)\.$/],
+    ['target_id,sequence,\na,ACGTACGT,x', /^Error: Line 1: header contains empty header cell at column 3\.$/],
+    ['target_id,sequence,,\na,ACGTACGT,x,y', /^Error: Line 1: header contains empty header cells at columns 3, 4\.$/],
+    ['# comment\n\ntarget_id,sequence,Note,note,\na,ACGTACGT,x,y,z', /^Error: Line 3: header contains duplicate column name \(note\) and empty header cell at column 5\.$/],
+    ['target_id\tsequence\na\tACGTACGT\nb\tTGCATGCA\textra', /^Error: Line 3: expected 2 columns to match the first row, but found 3\.$/],
+    ['a\tACGTACGT\tG1\textra', /^Error: Line 1: headerless tables support 1 \(sequence\), 2 \(target_id, sequence\), or 3 \(target_id, sequence, gene\) columns\./],
+  ];
+  for (const [text, pattern] of cases) assert.throws(() => parseLibrary(text), pattern, JSON.stringify(text));
 });
 test('formatTargetsTsv exports spreadsheet-safe filtered rows with optional gene column',()=>{
   const withoutGenes = run(panel('AAAAAAAA'));
@@ -98,7 +102,7 @@ test('90 seeded clustered panels at 8,20,32 bases agree with independent oracle'
 test('maximum supported panel is complete and yields progress',()=>{const p=Array.from({length:LIMITS.targets},(_,i)=>({id:`t${i}`,sequence:i.toString(4).padStart(32,'0').replace(/[0-3]/g,d=>'ACGT'[Number(d)])}));const it=auditLibrary(p);let yields=0;for(;;){const n=it.next();if(n.done){assert.equal(n.value.targets.length,LIMITS.targets);assert(yields>20);break;}assert(n.value.completed<=n.value.total);yields++;}});
 test('oversize input is rejected rather than truncated or sampled',()=>{assert.throws(()=>parseLibrary('A'.repeat(LIMITS.characters+1)),/400,000-character/);assert.throws(()=>run(Array.from({length:2001},(_,i)=>({id:`t${i}`,sequence:'AAAAAAAA'}))),/2,000 targets/);});
 test('validation errors report true 1-based line numbers, target IDs, and sequence lengths',()=>{
-  assert.throws(()=>parseLibrary('   \n\n'),/^Error: Paste a library, upload a CSV\/TSV file, or load the synthetic example\.$/);
+  assert.throws(()=>parseLibrary('   \n\n'),/^Error: Paste a library, choose a local CSV, TSV, or TXT file, or load the synthetic example\.$/);
   assert.throws(()=>parseLibrary('target_id\tsequence\n\n\tACGTACGT'),/Line 3:.*1–120 printable ASCII/);
   assert.throws(()=>parseLibrary('target_id\tsequence\n\n"a",ACGTACGT'),/Line 3:.*malformed quoted field/i);
   assert.throws(()=>parseLibrary('target_id\tsequence\n\ng1\tACGTACGT\n\ng2\tACGTACGTA'),/Line 5 \(g2\):.*9.*expected 8/);
