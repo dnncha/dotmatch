@@ -349,7 +349,7 @@ def test_mobile_css_keeps_nav_bar_and_magnitude_column_visible():
     assert ".rail nav,.rail .sub,.local{display:none}" not in rules
     assert ".rail nav{display:flex;flex-direction:row" in rules
     assert ".guide-table th:last-child,.guide-table td:last-child{display:none}" not in rules
-    assert ".guide-table{min-width:520px}" in rules
+    assert ".guide-table{min-width:0;table-layout:fixed}" in rules
 
 
 def test_guide_dialog_provides_inline_attach_action_without_below_copy():
