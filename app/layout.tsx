@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
-import { pageMetadata, siteUrl, repoUrl } from "./site-metadata";
+import { canonicalUrl, pageMetadata, siteUrl, repoUrl } from "./site-metadata";
 import "./globals.css";
 
 const sans = Plus_Jakarta_Sans({
@@ -22,7 +22,7 @@ export const metadata: Metadata = {
     "DotMatch: CRISPR guide counting and barcode QC",
     "Assign FASTQ reads to known CRISPR guides and inline barcodes locally. Export MAGeCK-compatible counts while keeping ambiguous, unmatched, and invalid reads visible.",
   ),
-  metadataBase: new URL(siteUrl),
+  metadataBase: new URL(canonicalUrl()),
   applicationName: "DotMatch",
   authors: [{ name: "DotMatch maintainers", url: repoUrl }],
   creator: "DotMatch maintainers",

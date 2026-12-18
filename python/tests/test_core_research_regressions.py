@@ -70,18 +70,30 @@ def test_streamed_dataframes_normalize_like_sequence_lists(tmp_path):
     assert records[0].status_name == 'unique' and records[0].target_name == 'a'
 
 
-def test_quickstart_instructions_preserve_reviewed_project(tmp_path, monkeypatch, capsys):
-    from argparse import Namespace
+def test_quickstart_instructions_preserve_reviewed_project(tmp_path, capsys):
     from dotmatch import cli
     library = tmp_path / 'library.tsv'
     library.write_text('target_id\tsequence\na\tACGTACGT\n')
     reads = tmp_path / 'reads.fastq'
     reads.write_text('@r\nACGTACGT\n+\nIIIIIIII\n')
     project = tmp_path / 'project'
-    monkeypatch.setattr(cli, 'scaffold_assay_project', lambda **kwargs: {'project': str(project)})
-    args = Namespace(library=str(library), fastq=[str(reads)], out=str(project), threads=1, max_reads=100, max_start=20, no_run=False, accept_inference=False)
-    assert cli.command_crispr_quickstart(args) == 0
+    assert cli.main([
+        'crispr',
+        'quickstart',
+        '--library',
+        str(library),
+        '--fastq',
+        str(reads),
+        '--out',
+        str(project),
+        '--max-start',
+        '0',
+        '--max-reads',
+        '10',
+    ]) == 0
     output = capsys.readouterr().out
-    assert 'change status = "draft" to "ready"' in output
+    assert f'dotmatch assay approve {project / "assay.toml"}' in output
+    assert f'dotmatch assay approve {project / "assay.toml"} --start' in output
+    assert 'change status = "draft" to "ready"' not in output
     assert 'rerun with --accept-inference' not in output
-    assert not (tmp_path / '.project.dotmatch-inputs').exists()
+    assert not list(tmp_path.glob('.project.dotmatch-inputs*'))

@@ -1,11 +1,18 @@
 import { ResearchHeader, ResearchFooter } from "../research-shell";
-import { docsUrl, repoUrl, sitePath, pageMetadata, publishedVersion } from "../site-metadata";
+import { docsUrl, repoUrl, sitePath, pageMetadata, publishedVersion, serializeJsonLd, techArticleJsonLd } from "../site-metadata";
 import styles from "../research.module.css";
 import { GuideCounterBenchmark } from "../guide-counter-benchmark";
 import { ScrollableCode } from "../scrollable-code";
-export const metadata = pageMetadata("CRISPR guide counting: FASTQ to MAGeCK counts | DotMatch", "Count known CRISPR guides from FASTQ, review read-window inference and ambiguity, and hand off MAGeCK-compatible counts with reproducible methods.", "crispr-guide-counting");
+const pageDescription = "Count known CRISPR guides from FASTQ, review read-window inference and ambiguity, and hand off MAGeCK-compatible counts with reproducible methods.";
+export const metadata = pageMetadata("CRISPR guide counting: FASTQ to MAGeCK counts | DotMatch", pageDescription, "crispr-guide-counting");
+const structuredData = techArticleJsonLd({
+  path: "crispr-guide-counting",
+  breadcrumbName: "CRISPR guide counting",
+  headline: "From FASTQ to CRISPR guide counts",
+  description: pageDescription,
+});
 export default function CrisprCounting() {
-  return <><ResearchHeader /><main id="main-content" className={styles.shell}>
+  return <><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }} /><ResearchHeader /><main id="main-content" className={styles.shell}>
     <header className={styles.pageHeader}><p className={styles.breadcrumb}><a href={sitePath()}>DotMatch</a> / CRISPR guide counting</p><h1 className={styles.title}>From FASTQ to CRISPR guide counts</h1><p className={styles.lede}>Start with sequencing reads and a known guide library. Confirm the read extraction window, count compatible reads, and inspect ambiguous or unmatched reads before running downstream statistics.</p><div className={styles.actions}><a className={styles.primary} href="#first-run">Start a first run</a><a className={styles.secondary} href={sitePath("tools/library-safety")}>Check your library first</a></div></header>
     <GuideCounterBenchmark showGraphs />
     <section className={styles.section}><h2>Inputs and outputs</h2><div className={`${styles.grid} ${styles.two}`}><article className={styles.card}><h3>Inputs</h3><p>A guide CSV or TSV with IDs and sequences, plus FASTQ files for your samples. Keep sample names, guide orientation, assay layout, and gene annotations explicit.</p></article><article className={styles.card}><h3>Outputs</h3><p>MAGeCK-compatible guide-by-sample counts, assignment QC, HTML reports, and a portable handoff bundle. Downstream gene-level significance testing and hit calling stay in your preferred statistics tool.</p></article></div></section>

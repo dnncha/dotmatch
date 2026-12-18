@@ -160,5 +160,5 @@ line-length = 120
 extend-exclude = ["build", "dist", "target", ".venv"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "UP035"]
+select = ["E4", "E7", "E9", "F", "I", "UP022", "UP035"]
 
