@@ -12,7 +12,6 @@ from typing import Optional
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
-MULTI_JOB_READ_ONLY_WORKFLOWS = ("release.yml", "pages.yml")
 
 REQUIRED_FILES = [
     "README.md",
@@ -406,12 +405,11 @@ def check_workflow_permissions(root: Path, result: AuditResult) -> None:
             result.failures.append(f"{relative} must declare a top-level permissions block")
             continue
 
-        if path.name in MULTI_JOB_READ_ONLY_WORKFLOWS:
-            for entry in block:
-                if entry == "write-all" or re.search(r":\s*write\b", entry):
-                    result.failures.append(
-                        f"{relative} must not declare top-level write permissions ({entry})"
-                    )
+        for entry in block:
+            if entry == "write-all" or re.search(r":\s*write\b", entry):
+                result.failures.append(
+                    f"{relative} must not declare top-level write permissions ({entry})"
+                )
 
     if len(result.failures) == failures_before:
         result.passed.append("workflow token permissions are explicitly scoped")

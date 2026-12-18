@@ -7,7 +7,7 @@ on:
       - '.github/workflows/release-notes.yml'
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: verified-release-notes
   cancel-in-progress: false
@@ -16,6 +16,8 @@ jobs:
     if: github.repository == 'dnncha/dotmatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

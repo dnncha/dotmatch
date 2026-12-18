@@ -6,23 +6,69 @@ The fixture checks fixed-window guide/feature pair assignment through
 Perturb-seq benchmark evidence.
 """
 
-import argparse
-import csv
-import gzip
+from __future__ import annotations
+
 import json
-import os
-import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-ROOT = Path(__file__).resolve().parents[1]
+import bench_common
+from bench_common import ROOT
+
+public_text = bench_common.public_text
+command_text = bench_common.command_text
+open_text = bench_common.open_text
+resolve_repo_metadata_path = bench_common.resolve_repo_metadata_path
+validation_mismatches = bench_common.validation_mismatches
+count_summary_stats = bench_common.count_summary_stats
+
 RAW = ROOT / "benchmarks" / "raw" / "perturb_seq.csv"
 WORK = ROOT / "benchmarks" / "work" / "perturb_seq"
 REPORT = ROOT / "docs" / "benchmarks" / "perturb_seq" / "README.md"
 PUBLIC_METADATA = ROOT / "examples" / "perturb_seq" / "data" / "metadata.json"
 PUBLIC_WORKFLOW = "public_10x_crispr_guide_capture"
+
+CSV_FIELDS = [
+    "tool",
+    "workflow",
+    "status",
+    "n_reads",
+    "n_targets",
+    "n_left_targets",
+    "n_right_targets",
+    "target_start",
+    "target_length",
+    "left_length",
+    "right_length",
+    "k",
+    "metric",
+    "assigned_unique",
+    "assigned_exact",
+    "corrected_reads",
+    "ambiguous_reads",
+    "unmatched_reads",
+    "assigned_pairs",
+    "pair_ambiguous",
+    "left_unmatched",
+    "right_unmatched",
+    "invalid_reads",
+    "candidates_verified",
+    "validation_mismatches",
+    "validation_notes",
+    "seconds",
+    "exit_code",
+    "alphabet_policy",
+    "command",
+    "counts",
+    "summary",
+    "assignments",
+    "sample_qc",
+    "metadata",
+]
 
 
 class Fixture:
@@ -33,57 +79,35 @@ class Fixture:
         self.expected = expected
 
 
-def public_text(value) -> str:
-    text = str(value)
-    root = str(ROOT)
-    text = text.replace(root + os.sep, "")
-    if text == root:
-        text = "."
-    var_folders = "/" + "var/folders/"
-    private_tmp = "/" + "private/tmp/"
-    text = re.sub(re.escape(var_folders) + r"[^,\s\"]*/([^/,\s\"]+)", r"<tmp>/\1", text)
-    text = re.sub(re.escape(private_tmp) + r"[^,\s\"]*/([^/,\s\"]+)", r"<tmp>/\1", text)
-    return text
-
-
-def command_text(cmd: list[str]) -> str:
-    return " ".join(public_text(arg) for arg in cmd)
-
-
 def make_fixture(work: Path) -> Fixture:
     work.mkdir(parents=True, exist_ok=True)
-    guides = work / "perturb_guides.tsv"
-    features = work / "perturb_features.tsv"
-    reads = work / "perturb_reads.fastq"
-    guide_rows = [
-        ("GUIDE_A", "ACGTAC", "GENE_A"),
-        ("GUIDE_B", "TTTTCC", "GENE_B"),
-        ("GUIDE_D", "ACGTAT", "GENE_D"),
-    ]
-    feature_rows = [
-        ("HTO_A", "GGAACC", "cell_hash_A"),
-        ("ADT_CD3", "CCTTAA", "CD3"),
-    ]
-    read_rows = [
-        ("exact_a_hto", "ACGTACGGAACC"),
-        ("exact_b_adt", "TTTTCCCCTTAA"),
-        ("exact_d_hto", "ACGTATGGAACC"),
-        ("ambiguous_guide_ad", "ACGTAGGGAACC"),
-        ("right_unmatched", "ACGTACAAAAAA"),
-        ("left_unmatched", "GGGGGGGGAACC"),
-        ("invalid_short", "ACGT"),
-    ]
-    with guides.open("w", encoding="utf-8") as fh:
-        fh.write("target_id\ttarget_seq\tgene\n")
-        for row in guide_rows:
-            fh.write("\t".join(row) + "\n")
-    with features.open("w", encoding="utf-8") as fh:
-        fh.write("target_id\ttarget_seq\tgene\n")
-        for row in feature_rows:
-            fh.write("\t".join(row) + "\n")
-    with reads.open("w", encoding="utf-8") as fh:
-        for name, seq in read_rows:
-            fh.write(f"@{name}\n{seq}\n+\n{'I' * len(seq)}\n")
+    guides = bench_common.write_targets_tsv(
+        work / "perturb_guides.tsv",
+        [
+            ("GUIDE_A", "ACGTAC", "GENE_A"),
+            ("GUIDE_B", "TTTTCC", "GENE_B"),
+            ("GUIDE_D", "ACGTAT", "GENE_D"),
+        ],
+    )
+    features = bench_common.write_targets_tsv(
+        work / "perturb_features.tsv",
+        [
+            ("HTO_A", "GGAACC", "cell_hash_A"),
+            ("ADT_CD3", "CCTTAA", "CD3"),
+        ],
+    )
+    reads = bench_common.write_reads_fastq(
+        work / "perturb_reads.fastq",
+        [
+            ("exact_a_hto", "ACGTACGGAACC"),
+            ("exact_b_adt", "TTTTCCCCTTAA"),
+            ("exact_d_hto", "ACGTATGGAACC"),
+            ("ambiguous_guide_ad", "ACGTAGGGAACC"),
+            ("right_unmatched", "ACGTACAAAAAA"),
+            ("left_unmatched", "GGGGGGGGAACC"),
+            ("invalid_short", "ACGT"),
+        ],
+    )
     return Fixture(
         left_targets=guides,
         right_targets=features,
@@ -97,16 +121,6 @@ def make_fixture(work: Path) -> Fixture:
             "invalid": 1,
         },
     )
-
-
-def validation_mismatches(summary_path: Path, expected: dict[str, int]) -> list[str]:
-    observed = json.loads(summary_path.read_text(encoding="utf-8"))
-    failures = []
-    for key, expected_value in expected.items():
-        value = int(observed.get(key, 0))
-        if value != expected_value:
-            failures.append(f"{key} expected {expected_value} observed {value}")
-    return failures
 
 
 def summary_stats(summary_path: Path) -> dict[str, str]:
@@ -125,95 +139,22 @@ def summary_stats(summary_path: Path) -> dict[str, str]:
     }
 
 
-def open_text(path: Path):
-    if str(path).endswith(".gz"):
-        return gzip.open(path, "rt", encoding="utf-8")
-    return path.open(encoding="utf-8")
-
-
-def resolve_repo_metadata_path(value: str) -> Path:
-    path = Path(value)
-    return path if path.is_absolute() else ROOT / path
-
-
-def count_summary_stats(summary_path: Path) -> dict[str, str]:
-    data = json.loads(summary_path.read_text(encoding="utf-8"))
-    sample = data["samples"][0] if isinstance(data.get("samples"), list) and data["samples"] else data
-    unmatched = int(sample.get("unmatched", 0)) + int(sample.get("invalid", 0))
-    return {
-        "n_reads": str(sample.get("total_reads", "")),
-        "n_targets": str(data.get("n_targets", "")),
-        "assigned_unique": str(sample.get("assigned_unique", "")),
-        "assigned_exact": str(sample.get("assigned_exact", "")),
-        "corrected_reads": str(sample.get("assigned_corrected", "")),
-        "ambiguous_reads": str(sample.get("ambiguous", "")),
-        "unmatched_reads": str(unmatched),
-        "candidates_verified": str(sample.get("candidates_verified", "")),
-        "alphabet_policy": str(data.get("alphabet_policy", "")),
-    }
-
-
 def read_target_sequences(path: Path) -> dict[str, str]:
-    targets: dict[str, str] = {}
-    with open_text(path) as fh:
-        first_data = True
-        for raw in fh:
-            line = raw.rstrip("\n\r")
-            if not line:
-                continue
-            cols = line.split("\t")
-            if first_data and {"target_id", "target_seq"} & {col.strip().lower() for col in cols}:
-                first_data = False
-                continue
-            first_data = False
-            if len(cols) >= 2:
-                targets[cols[1].strip().upper()] = cols[0].strip()
-    if not targets:
-        raise RuntimeError(f"no CRISPR guide targets found in {path}")
-    return targets
+    return bench_common.read_target_sequences(path, label="CRISPR guide targets")
 
 
 def exact_slice_hash_stats(targets: Path, reads: Path, target_start: int, target_length: int) -> dict[str, str]:
-    target_by_seq = read_target_sequences(targets)
-    total = 0
-    assigned = 0
-    with open_text(reads) as fh:
-        while True:
-            header = fh.readline()
-            if not header:
-                break
-            seq = fh.readline().strip().upper()
-            plus = fh.readline()
-            qual = fh.readline()
-            if not seq or not plus or not qual:
-                raise RuntimeError(f"truncated FASTQ record in {reads}")
-            if target_start + target_length <= len(seq):
-                observed = seq[target_start:target_start + target_length]
-                if observed in target_by_seq:
-                    assigned += 1
-            total += 1
-    return {
-        "n_reads": str(total),
-        "n_targets": str(len(target_by_seq)),
-        "assigned_unique": str(assigned),
-        "assigned_exact": str(assigned),
-        "corrected_reads": "0",
-        "ambiguous_reads": "0",
-        "unmatched_reads": str(total - assigned),
-    }
+    return bench_common.exact_slice_hash_stats(
+        targets,
+        reads,
+        target_start,
+        target_length,
+        target_label="CRISPR guide targets",
+    )
 
 
 def public_paths(metadata_path: Path) -> tuple[dict, Path, Path]:
-    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    if not metadata.get("evidence_ready"):
-        raise RuntimeError(f"perturb-seq metadata is not evidence-ready: {metadata_path}")
-    targets = resolve_repo_metadata_path(str(metadata["targets"]))
-    reads = resolve_repo_metadata_path(str(metadata["local_fastq"]))
-    if not targets.is_file():
-        raise RuntimeError(f"missing perturb-seq targets: {targets}")
-    if not reads.is_file():
-        raise RuntimeError(f"missing perturb-seq FASTQ: {reads}")
-    return metadata, targets, reads
+    return bench_common.public_paths(metadata_path, label="perturb-seq")
 
 
 def write_report(rows, report: Path) -> None:
@@ -356,105 +297,37 @@ def run_public_dotmatch(
     work: Path,
     k: int,
 ) -> dict[str, str]:
-    work.mkdir(parents=True, exist_ok=True)
-    target_start = int(metadata["target_start"])
-    target_length = int(metadata["target_length"])
-    prefix = f"public_10x_crispr_k{k}"
-    counts = work / f"{prefix}_counts.tsv"
-    summary = work / f"{prefix}_summary.json"
-    assignments = work / f"{prefix}_assignments.tsv"
-    sample_qc = work / f"{prefix}_sample_qc.tsv"
-    cmd = [
-        str(dotmatch),
-        "count",
-        "--targets",
-        str(targets),
-        "--reads",
-        str(reads),
-        "--sample-label",
-        "10x_crispr_guide_capture_L001_R2",
-        "--target-start",
-        str(target_start),
-        "--target-length",
-        str(target_length),
-        "--k",
-        str(k),
-        "--metric",
-        "hamming",
-        "--format",
-        "dotmatch",
-        "--out",
-        str(counts),
-        "--summary",
-        str(summary),
-        "--assignments",
-        str(assignments),
-        "--ambiguous",
-        "report",
-        "--sample-qc",
-        str(sample_qc),
-    ]
-    start = time.perf_counter()
-    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
-    seconds = time.perf_counter() - start
-    ok = proc.returncode == 0 and summary.exists()
-    row = {
-        "tool": "dotmatch_count",
-        "workflow": PUBLIC_WORKFLOW,
-        "status": "gated",
-        "target_start": str(target_start),
-        "target_length": str(target_length),
-        "k": str(k),
-        "metric": "hamming",
-        "seconds": f"{seconds:.6f}",
-        "exit_code": str(proc.returncode),
-        "validation_mismatches": "0" if ok else "1",
-        "validation_notes": "" if ok else "summary missing or command failed",
-        "command": command_text(cmd),
-        "counts": public_text(counts),
-        "summary": public_text(summary),
-        "assignments": public_text(assignments),
-        "sample_qc": public_text(sample_qc),
-        "metadata": public_text(metadata_path),
-    }
-    if summary.exists():
-        row.update(count_summary_stats(summary))
-    return row
+    return bench_common.run_public_dotmatch(
+        dotmatch,
+        metadata_path,
+        metadata,
+        targets,
+        reads,
+        work,
+        k,
+        prefix_base="public_10x_crispr",
+        sample_label="10x_crispr_guide_capture_L001_R2",
+        workflow=PUBLIC_WORKFLOW,
+        status="gated",
+        runner=subprocess.run,
+    )
 
 
 def run_public_exact_baseline(metadata_path: Path, metadata: dict, targets: Path, reads: Path) -> dict[str, str]:
     target_start = int(metadata["target_start"])
     target_length = int(metadata["target_length"])
     stats = exact_slice_hash_stats(targets, reads, target_start, target_length)
-    cmd = [
-        "python3",
-        "scripts/bench_perturb_seq.py",
-        "--include-public",
-        "--metadata",
-        str(metadata_path),
-    ]
-    return {
-        "tool": "exact_slice_hash",
-        "workflow": PUBLIC_WORKFLOW,
-        "status": "gated",
-        "target_start": str(target_start),
-        "target_length": str(target_length),
-        "k": "0",
-        "metric": "exact",
-        "seconds": "0.000000",
-        "exit_code": "0",
-        "validation_mismatches": "0",
-        "validation_notes": "transparent exact substring baseline over the observed fixed CRISPR guide window",
-        "command": command_text(cmd),
-        "counts": "",
-        "summary": "",
-        "assignments": "",
-        "sample_qc": "",
-        "metadata": public_text(metadata_path),
-        "alphabet_policy": "",
-        "candidates_verified": "",
-        **stats,
-    }
+    return bench_common.build_public_exact_baseline(
+        tool="exact_slice_hash",
+        script_path="scripts/bench_perturb_seq.py",
+        workflow=PUBLIC_WORKFLOW,
+        status="gated",
+        validation_notes="transparent exact substring baseline over the observed fixed CRISPR guide window",
+        metadata_path=metadata_path,
+        target_start=target_start,
+        target_length=target_length,
+        stats=stats,
+    )
 
 
 def run_public_benchmark(dotmatch: Path, metadata_path: Path, work: Path) -> list[dict[str, str]]:
@@ -467,61 +340,17 @@ def run_public_benchmark(dotmatch: Path, metadata_path: Path, work: Path) -> lis
 
 
 def write_csv(path: Path, rows) -> None:
-    if isinstance(rows, dict):
-        rows = [rows]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fields = [
-        "tool",
-        "workflow",
-        "status",
-        "n_reads",
-        "n_targets",
-        "n_left_targets",
-        "n_right_targets",
-        "target_start",
-        "target_length",
-        "left_length",
-        "right_length",
-        "k",
-        "metric",
-        "assigned_unique",
-        "assigned_exact",
-        "corrected_reads",
-        "ambiguous_reads",
-        "unmatched_reads",
-        "assigned_pairs",
-        "pair_ambiguous",
-        "left_unmatched",
-        "right_unmatched",
-        "invalid_reads",
-        "candidates_verified",
-        "validation_mismatches",
-        "validation_notes",
-        "seconds",
-        "exit_code",
-        "alphabet_policy",
-        "command",
-        "counts",
-        "summary",
-        "assignments",
-        "sample_qc",
-        "metadata",
-    ]
-    with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fields)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({field: row.get(field, "") for field in fields})
+    bench_common.write_csv(path, rows, fields=CSV_FIELDS)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dotmatch", default=str(ROOT / "dotmatch"))
-    parser.add_argument("--work", default=str(WORK))
-    parser.add_argument("--out", default=str(RAW))
-    parser.add_argument("--report", default=str(REPORT))
-    parser.add_argument("--include-public", action="store_true")
-    parser.add_argument("--metadata", default=str(PUBLIC_METADATA))
+    parser = bench_common.build_arg_parser(
+        __doc__,
+        work=WORK,
+        out=RAW,
+        report=REPORT,
+        metadata=PUBLIC_METADATA,
+    )
     args = parser.parse_args()
 
     rows = [run_benchmark(Path(args.dotmatch), Path(args.work))]
