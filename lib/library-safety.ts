@@ -1,5 +1,8 @@
 /** Exhaustive Hamming-radius-one audit; not the native matcher or a biological error-rate model. */
 export const LIMITS = Object.freeze({ targets: 2000, minLength: 8, maxLength: 32, characters: 400000 });
+export const PARTNER_LIMIT = 16;
+const WITNESS_LIMIT = 12;
+const WITNESS_ID_LIMIT = 8;
 export const ID_COLUMNS = Object.freeze(["target_id", "guide_id", "barcode_id", "id", "name", "sgrna", "guide", "sgrnaid", "sgrna_id"] as const);
 export const SEQ_COLUMNS = Object.freeze(["target_seq", "guide_seq", "barcode_seq", "sequence", "seq", "grna.sequence", "bases", "sgrna.sequence", "sgrna_sequence", "sgrna_seq", "guide_sequence", "guidesequence"] as const);
 export const GENE_COLUMNS = Object.freeze(["gene", "gene_id", "gene_symbol", "gene.symbol", "target_gene"] as const);
@@ -10,7 +13,16 @@ export type Target = { id: string; sequence: string; gene?: string };
 export type ParseOptions = { filename?: string };
 export type ParsedLibrary = { targets: Target[]; ignoredColumns: string[]; delimiter: "," | "\t" };
 export type Progress = { phase: "indexing" | "reviewing"; completed: number; total: number };
-export type TargetAudit = Target & { exact_ambiguous_k0: boolean; exact_ambiguous_k1: boolean; ambiguous_single_substitutions: number; possible_single_substitutions: number };
+export type TargetAudit = Target & {
+  exact_ambiguous_k0: boolean;
+  exact_ambiguous_k1: boolean;
+  ambiguous_single_substitutions: number;
+  possible_single_substitutions: number;
+  colliding_partner_ids: string[];
+  colliding_partner_count: number;
+  min_collision_distance: 0 | 1 | 2 | null;
+  partners_truncated: boolean;
+};
 export type SafetyReport = {
   schema_version: "dotmatch.library-safety.v1"; algorithm_version: "1.0.0"; evidence_level: "exact_combinatorial_audit";
   metric: "hamming"; radius: 1; ambiguity_policy: "radius"; orientation: "as_supplied";
@@ -215,13 +227,18 @@ export function formatTargetsTsv(rows: readonly TargetAudit[]): string {
     return /[\t\r\n"]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
   };
   const header = hasGenes
-    ? ["target_id", "gene", "sequence", "exact_ambiguous_k0", "exact_ambiguous_k1", "ambiguous_single_substitutions", "possible_single_substitutions"]
-    : ["target_id", "sequence", "exact_ambiguous_k0", "exact_ambiguous_k1", "ambiguous_single_substitutions", "possible_single_substitutions"];
+    ? ["target_id", "gene", "sequence", "exact_ambiguous_k0", "exact_ambiguous_k1", "ambiguous_single_substitutions", "possible_single_substitutions", "colliding_partner_count", "min_collision_distance", "colliding_partner_ids"]
+    : ["target_id", "sequence", "exact_ambiguous_k0", "exact_ambiguous_k1", "ambiguous_single_substitutions", "possible_single_substitutions", "colliding_partner_count", "min_collision_distance", "colliding_partner_ids"];
   const lines = [header.join("\t")];
   for (const row of rows) {
+    const partnerCols = [
+      String(row.colliding_partner_count),
+      row.min_collision_distance === null ? "" : String(row.min_collision_distance),
+      escapeCell(row.colliding_partner_ids.join(", "), true),
+    ];
     const cols = hasGenes
-      ? [escapeCell(row.id, true), escapeCell(row.gene ?? "", true), row.sequence, String(row.exact_ambiguous_k0), String(row.exact_ambiguous_k1), String(row.ambiguous_single_substitutions), String(row.possible_single_substitutions)]
-      : [escapeCell(row.id, true), row.sequence, String(row.exact_ambiguous_k0), String(row.exact_ambiguous_k1), String(row.ambiguous_single_substitutions), String(row.possible_single_substitutions)];
+      ? [escapeCell(row.id, true), escapeCell(row.gene ?? "", true), row.sequence, String(row.exact_ambiguous_k0), String(row.exact_ambiguous_k1), String(row.ambiguous_single_substitutions), String(row.possible_single_substitutions), ...partnerCols]
+      : [escapeCell(row.id, true), row.sequence, String(row.exact_ambiguous_k0), String(row.exact_ambiguous_k1), String(row.ambiguous_single_substitutions), String(row.possible_single_substitutions), ...partnerCols];
     lines.push(cols.join("\t"));
   }
   return lines.join("\n") + "\n";
@@ -229,30 +246,133 @@ export function formatTargetsTsv(rows: readonly TargetAudit[]): string {
 /** Yields progress so browser callers can return control to the event loop. */
 export function* auditLibrary(input: readonly Target[]): Generator<Progress, SafetyReport, unknown> {
   const targets = validatedTargets(input), length = targets[0].sequence.length;
-  const owners = new Map<string, number[]>(), exactOwners = new Map<string, number>();
-  const add = (sequence: string, owner: number) => { const previous = owners.get(sequence); if (previous) previous.push(owner); else owners.set(sequence, [owner]); };
+  const groups: { sequence: string; memberIndices: number[] }[] = [];
+  const seqToGroup = new Map<string, number>();
+  const seqOwners = new Map<string, number[]>();
+  const addGroup = (sequence: string, groupIdx: number) => {
+    const previous = seqOwners.get(sequence);
+    if (previous) previous.push(groupIdx);
+    else seqOwners.set(sequence, [groupIdx]);
+  };
   yield { phase: "indexing", completed: 0, total: targets.length };
   for (let i = 0; i < targets.length; i++) {
     const { sequence } = targets[i];
-    exactOwners.set(sequence, (exactOwners.get(sequence) ?? 0) + 1); add(sequence, i);
-    for (let position = 0; position < length; position++) for (const base of "ACGT") if (base !== sequence[position]) add(sequence.slice(0, position) + base + sequence.slice(position + 1), i);
+    const existingGroup = seqToGroup.get(sequence);
+    if (existingGroup !== undefined) {
+      groups[existingGroup].memberIndices.push(i);
+    } else {
+      const groupIdx = groups.length;
+      seqToGroup.set(sequence, groupIdx);
+      groups.push({ sequence, memberIndices: [i] });
+      addGroup(sequence, groupIdx);
+      for (let position = 0; position < length; position++) {
+        for (const base of "ACGT") {
+          if (base !== sequence[position]) {
+            addGroup(sequence.slice(0, position) + base + sequence.slice(position + 1), groupIdx);
+          }
+        }
+      }
+    }
     if ((i + 1) % 32 === 0) yield { phase: "indexing", completed: i + 1, total: targets.length };
   }
-  const rows: TargetAudit[] = targets.map(target => ({ ...target, exact_ambiguous_k0: (exactOwners.get(target.sequence) ?? 0) > 1, exact_ambiguous_k1: (owners.get(target.sequence)?.length ?? 0) > 1, ambiguous_single_substitutions: 0, possible_single_substitutions: 3 * length }));
+  const groupAmbiguousSubs = new Int32Array(groups.length);
+  const partnerGroups: Set<number>[] = Array.from({ length: groups.length }, () => new Set<number>());
   let reviewed = 0, ambiguous = 0;
-  const witnesses: SafetyReport["witnesses"] = [];
-  yield { phase: "reviewing", completed: 0, total: owners.size };
-  for (const [observation, candidates] of owners) {
-    if (candidates.length > 1) {
-      ambiguous++;
-      for (const i of candidates) if (observation !== rows[i].sequence) rows[i].ambiguous_single_substitutions++;
-      if (witnesses.length < 12) witnesses.push({ observation, candidate_count: candidates.length, target_ids: candidates.slice(0, 8).map(i => targets[i].id), ids_truncated: candidates.length > 8 });
+  const primaryWitnesses: SafetyReport["witnesses"] = [];
+  const fallbackWitnesses: SafetyReport["witnesses"] = [];
+  const seenWitnessSets = new Set<string>();
+  const buildWitness = (observation: string, groupIndices: number[], candidateCount: number): SafetyReport["witnesses"][number] => {
+    const topIndices: number[] = [];
+    for (const g of groupIndices) {
+      const members = groups[g].memberIndices;
+      const limit = Math.min(members.length, WITNESS_ID_LIMIT);
+      for (let k = 0; k < limit; k++) topIndices.push(members[k]);
     }
-    if (++reviewed % 4096 === 0) yield { phase: "reviewing", completed: reviewed, total: owners.size };
+    topIndices.sort((a, b) => a - b);
+    return {
+      observation,
+      candidate_count: candidateCount,
+      target_ids: topIndices.slice(0, WITNESS_ID_LIMIT).map(idx => targets[idx].id),
+      ids_truncated: candidateCount > WITNESS_ID_LIMIT,
+    };
+  };
+  yield { phase: "reviewing", completed: 0, total: seqOwners.size };
+  for (const [observation, groupIndices] of seqOwners) {
+    let candidateCount = 0;
+    for (const g of groupIndices) candidateCount += groups[g].memberIndices.length;
+    if (candidateCount > 1) {
+      ambiguous++;
+      for (const g of groupIndices) {
+        if (observation !== groups[g].sequence) groupAmbiguousSubs[g]++;
+      }
+      if (groupIndices.length > 1) {
+        for (let a = 0; a < groupIndices.length; a++) {
+          const ga = groupIndices[a];
+          const setA = partnerGroups[ga];
+          for (let b = 0; b < groupIndices.length; b++) {
+            if (a !== b) setA.add(groupIndices[b]);
+          }
+        }
+      }
+      if (primaryWitnesses.length < WITNESS_LIMIT) {
+        const setKey = groupIndices.join(",");
+        if (!seenWitnessSets.has(setKey)) {
+          seenWitnessSets.add(setKey);
+          primaryWitnesses.push(buildWitness(observation, groupIndices, candidateCount));
+        } else if (fallbackWitnesses.length < WITNESS_LIMIT - 1) {
+          fallbackWitnesses.push(buildWitness(observation, groupIndices, candidateCount));
+        }
+      }
+    }
+    if (++reviewed % 4096 === 0) yield { phase: "reviewing", completed: reviewed, total: seqOwners.size };
+  }
+  const witnesses = primaryWitnesses.length < WITNESS_LIMIT
+    ? [...primaryWitnesses, ...fallbackWitnesses.slice(0, WITNESS_LIMIT - primaryWitnesses.length)]
+    : primaryWitnesses;
+  const rows: TargetAudit[] = new Array(targets.length);
+  const topCandidateLimit = PARTNER_LIMIT + 1;
+  for (let g = 0; g < groups.length; g++) {
+    const group = groups[g];
+    const members = group.memberIndices;
+    const exactK0 = members.length > 1;
+    const exactK1 = exactK0 || (seqOwners.get(group.sequence)?.length ?? 0) > 1;
+    const ambSubs = groupAmbiguousSubs[g];
+    const minDistance: 0 | 1 | 2 | null = exactK0 ? 0 : exactK1 ? 1 : ambSubs > 0 ? 2 : null;
+    let totalGroupCandidates = members.length;
+    const topIndices: number[] = members.slice(0, topCandidateLimit);
+    for (const otherGroup of partnerGroups[g]) {
+      const otherMembers = groups[otherGroup].memberIndices;
+      totalGroupCandidates += otherMembers.length;
+      const limit = Math.min(otherMembers.length, topCandidateLimit);
+      for (let k = 0; k < limit; k++) topIndices.push(otherMembers[k]);
+    }
+    topIndices.sort((a, b) => a - b);
+    const boundedTop = topIndices.slice(0, topCandidateLimit);
+    const partnerCount = totalGroupCandidates - 1;
+    const truncated = partnerCount > PARTNER_LIMIT;
+    for (const idx of members) {
+      const partnerIds: string[] = [];
+      for (const candidateIdx of boundedTop) {
+        if (candidateIdx !== idx && partnerIds.length < PARTNER_LIMIT) {
+          partnerIds.push(targets[candidateIdx].id);
+        }
+      }
+      rows[idx] = {
+        ...targets[idx],
+        exact_ambiguous_k0: exactK0,
+        exact_ambiguous_k1: exactK1,
+        ambiguous_single_substitutions: ambSubs,
+        possible_single_substitutions: 3 * length,
+        colliding_partner_ids: partnerIds,
+        colliding_partner_count: partnerCount,
+        min_collision_distance: minDistance,
+        partners_truncated: truncated,
+      };
+    }
   }
   return {
     schema_version: "dotmatch.library-safety.v1", algorithm_version: "1.0.0", evidence_level: "exact_combinatorial_audit", metric: "hamming", radius: 1, ambiguity_policy: "radius", orientation: "as_supplied",
-    target_count: targets.length, sequence_length: length, distinct_observations: owners.size, ambiguous_observations: ambiguous,
+    target_count: targets.length, sequence_length: length, distinct_observations: seqOwners.size, ambiguous_observations: ambiguous,
     targets_with_ambiguous_exact_reads: rows.filter(row => row.exact_ambiguous_k1).length,
     targets_with_ambiguous_substitutions: rows.filter(row => row.ambiguous_single_substitutions > 0).length,
     targets: rows, witnesses, witnesses_truncated: ambiguous > witnesses.length,
