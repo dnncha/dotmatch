@@ -382,15 +382,12 @@ def verify_case(name: str, targets: list[tuple[str, str]], k: int = 1) -> None:
 def test_equivalence_cases() -> None:
     rng = random.Random(12345)
 
-    # 1. Single target
     verify_case("single_target", [("t0", "ACGTACGTACGTACGTACGT")], k=1)
 
-    # 2. Zero-collision library (L=20)
     zero_coll = [(f"z{i}", "".join(rng.choice("ACGT") for _ in range(20))) for i in range(40)]
     verify_case("zero_collision_L20", zero_coll, k=1)
     verify_case("zero_collision_L20_k2", zero_coll, k=2)
 
-    # 3. Duplicate targets (d=0, including 3 identical copies)
     dups = [
         ("d0", "ACGTACGTACGT"),
         ("d1", "ACGTACGTACGT"),
@@ -401,7 +398,6 @@ def test_equivalence_cases() -> None:
     verify_case("duplicates", dups, k=0)
     verify_case("duplicates_k1", dups, k=1)
 
-    # 4. All edit distance 1 & 2 edit types (subs, ins, dels, mixed)
     edit_types = [
         ("base", "ACGTACGTACGT"),
         ("sub1", "ACGTACCTACGT"),
@@ -417,7 +413,6 @@ def test_equivalence_cases() -> None:
     verify_case("edit_types", edit_types, k=1)
     verify_case("edit_types_k2", edit_types, k=2)
 
-    # 5. Dense collision cluster
     dense = [
         ("c0", "AAAAAAAA"),
         ("c1", "AAAAAAAC"),
@@ -430,7 +425,6 @@ def test_equivalence_cases() -> None:
     ]
     verify_case("dense_cluster", dense, k=1)
 
-    # 6. Mixed lengths including tiny (L<3), short (3<=L<9), and normal (L>=9) boundaries
     mixed_lens = [
         ("m1a", "A"),
         ("m1b", "C"),
@@ -449,21 +443,18 @@ def test_equivalence_cases() -> None:
     ]
     verify_case("mixed_lengths_boundaries", mixed_lens, k=1)
 
-    # 7. High fan-out short targets (> 64 targets with 3 <= L < 9) mixed with L=9..10
     short_rng = random.Random(999)
     short_many: list[tuple[str, str]] = []
     for i in range(80):
         length = short_rng.choice([3, 4, 5, 6, 7, 8])
         seq = "".join(short_rng.choice("ACGT") for _ in range(length))
         short_many.append((f"s{i}", seq))
-    # Add boundary L=7,8 paired with L=9,10 (both orderings a < b and a > b)
     short_many.insert(0, ("b_long_first", "ACGTACGTA"))  # L=9
     short_many.append(("b_short_7", "ACGTACG"))  # L=7, d=2 to b_long_first
     short_many.append(("b_short_8", "ACGTACGT"))  # L=8, d=1 to b_long_first
     short_many.append(("b_long_10", "ACGTACGTAC"))  # L=10, d=2 to b_short_8
     verify_case("short_high_fanout_fallback", short_many, k=1)
 
-    # 8. Non-ACGT literal bytes (N and IUPAC symbols)
     non_acgt = [
         ("n0", "ACNTACGTACGT"),
         ("n1", "ACXTACGTACGT"),  # d=1 from n0 (non-ACGT substitution)
@@ -483,7 +474,6 @@ def test_performance_and_memory_regression_guard() -> None:
         return
 
     with tempfile.TemporaryDirectory() as td:
-        # Guard 1: 2,000-target exact-mode audit completes well under time bound
         rng = random.Random(42)
         exact_targets = Path(td) / "exact_2000.tsv"
         exact_out = Path(td) / "exact_out"
@@ -514,7 +504,6 @@ def test_performance_and_memory_regression_guard() -> None:
         assert status == 0, f"exact 2000 failed: {p.stderr.read().decode()}"
         assert exact_elapsed < 5.0, f"exact 2000 regression: {exact_elapsed:.3f}s >= 5.0s"
 
-        # Guard 2: 10,000-target fast-mode audit completes within strict time and RSS bounds
         rng = random.Random(42)
         fast_targets = Path(td) / "fast_10000.tsv"
         fast_out = Path(td) / "fast_out"
