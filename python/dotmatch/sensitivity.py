@@ -36,6 +36,7 @@ from .core import (
 from .target_io import read_target_table
 
 MODES = ("exact", "radius_k1", "best_k1")
+MODE_LABELS = {"exact": "Exact", "radius_k1": "Radius k=1", "best_k1": "Best k=1"}
 STATES = ("unique", "ambiguous", "none", "invalid")
 PAIRS = (("exact", "radius_k1"), ("exact", "best_k1"), ("radius_k1", "best_k1"))
 
@@ -129,7 +130,7 @@ def _report(summary: dict[str, Any], changes: list[dict[str, Any]]) -> str:
 
     rows = "".join(
         "<tr><th>"
-        + mode
+        + escape(MODE_LABELS[mode])
         + "</th>"
         + "".join(f"<td>{summary['outcomes'][mode][state]:,}</td>" for state in STATES)
         + "</tr>"
@@ -151,7 +152,7 @@ def _report(summary: dict[str, Any], changes: list[dict[str, Any]]) -> str:
 <p><strong>Exact:</strong> zero substitutions. <strong>Radius k=1:</strong> one and only one target within one substitution. <strong>Best k=1:</strong> one nearest target, allowing one substitution; ties stay ambiguous.</p>
 <h2>Which guide counts changed?</h2><p>Up to 50 guides with the largest absolute count changes are shown. <a href="guide_deltas.tsv">guide_deltas.tsv</a> contains every supplied target, including unchanged and zero-count targets.</p><div class="scroll" tabindex="0" role="region" aria-label="Changed guide counts"><table><thead><tr><th>Target ID</th><th>Exact</th><th>Radius k=1</th><th>Best k=1</th></tr></thead><tbody>{guide_rows}</tbody></table></div>
 <h2>Reproduce and inspect</h2><p><a href="summary.json">Machine-readable summary and checksums</a> · <a href="transitions.tsv">Read-state transitions</a> · <a href="sample_qc.tsv">Sample QC</a></p>
-<p>Raw count tables: <a href="exact.counts.tsv">exact</a> · <a href="radius_k1.counts.tsv">radius k=1</a> · <a href="best_k1.counts.tsv">best k=1</a>.</p>
+<p>Raw count tables: <a href="exact.counts.tsv">Exact</a> · <a href="radius_k1.counts.tsv">Radius k=1</a> · <a href="best_k1.counts.tsv">Best k=1</a>.</p>
 <footer>Hamming substitutions only; same supplied library, orientation and read window. N and other ASCII symbols compare literally, not as wildcards. No offsets, quality thresholds, indels, cell calls or downstream screen statistics are fitted here. Unique is an assignment outcome, not proof of biological origin. This report contains target identifiers but not raw read sequences.</footer></main></html>"""
 
 

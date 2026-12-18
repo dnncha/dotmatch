@@ -82,6 +82,7 @@ def test_quickstart_instructions_preserve_reviewed_project(tmp_path, monkeypatch
     args = Namespace(library=str(library), fastq=[str(reads)], out=str(project), threads=1, max_reads=100, max_start=20, no_run=False, accept_inference=False)
     assert cli.command_crispr_quickstart(args) == 0
     output = capsys.readouterr().out
-    assert 'change status = "draft" to "ready"' in output
+    assert 'dotmatch assay approve' in output
+    assert 'change status = "draft" to "ready"' not in output
     assert 'rerun with --accept-inference' not in output
     assert not (tmp_path / '.project.dotmatch-inputs').exists()

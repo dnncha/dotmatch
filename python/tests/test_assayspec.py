@@ -2113,3 +2113,32 @@ def test_assay_approve_rejects_show_with_start(tmp_path: Path) -> None:
     assert rc.returncode == 2
     assert "--show cannot be combined with --start" in rc.stderr
     assert 'status = "draft"' in spec.read_text(encoding="utf-8")
+
+
+def test_draft_scaffold_readme_and_run_script_recommend_assay_approve(tmp_path: Path) -> None:
+    from dotmatch.assayspec import scaffold_assay_project
+
+    targets = _write_inference_targets(tmp_path)
+    reads_dir = tmp_path / "fastqs"
+    reads_dir.mkdir()
+    _write_inference_reads(reads_dir, prefix="NN", good=True).rename(reads_dir / "sample_a.fastq")
+    project = tmp_path / "screen"
+
+    scaffold_assay_project(
+        template="crispr",
+        project_dir=project,
+        reads_dir=reads_dir,
+        targets=targets,
+        force_draft=True,
+    )
+    readme = (project / "README.md").read_text(encoding="utf-8")
+    run_script = (project / "run.sh").read_text(encoding="utf-8")
+
+    assert "because inference confidence was low" not in readme
+    assert "dotmatch assay approve assay.toml" in readme
+    assert 'set `status = "ready"`' not in readme
+    assert "Draft assay.toml" in run_script
+    assert "assay_out/assay_fixes.tsv" in run_script
+    assert "dotmatch assay approve assay.toml" in run_script
+    assert 'Set status = \\"ready\\"' not in run_script
+

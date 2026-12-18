@@ -163,7 +163,7 @@ pre{{white-space:pre-wrap;overflow-wrap:anywhere;background:#f0f5f3;padding:16px
 <h1>Your installation produced the expected counts.</h1>
 <p>Nine synthetic reads, five target entries, three explicit assignment rules.
 The native engine ran locally and its count tables and read outcomes matched the checked fixture.</p>
-<p class="note">This checks software behaviour, not biological accuracy, clinical suitability or independent adoption. No research data was downloaded or uploaded.</p>
+<p class="note">This checks software behavior, not biological accuracy, clinical suitability or independent adoption. No research data was downloaded or uploaded.</p>
 <section><h2>1. Inspect the assignments</h2><p>Exact matching and radius-one each assign three reads here, but to different guides. Best-distance assigns five. A larger assigned total does not tell you which policy is appropriate.</p>
 <p><a href="sensitivity/report.html">Open the interactive assignment review</a></p>
 <p class="detail">Inspect ambiguous reads, the short read, duplicate targets, and the literal N. N is not treated as a wildcard.</p></section>
@@ -175,8 +175,9 @@ The native engine ran locally and its count tables and read outcomes matched the
   --library guides.csv \\
   --fastq 'fastqs/*_R1*.fastq.gz' \\
   --link-reads --out crispr-screen/</pre>
-<p>Replace the paths with your files. Linked reads stay in place and must remain available and unchanged. Review the proposed window, orientation, samples and library before changing the project from draft to ready.</p>
-<pre>dotmatch assay start crispr-screen/assay.toml
+<p>Replace the paths with your files. Linked reads stay in place and must remain available and unchanged. Review the proposed window, orientation, samples and library before approving the project from draft to ready.</p>
+<pre>dotmatch assay approve crispr-screen/assay.toml
+dotmatch assay start crispr-screen/assay.toml
 # After reviewing a completed run:
 dotmatch assay handoff crispr-screen/assay.toml</pre>
 <p>Keep your existing pipeline while evaluating. Compare its raw counts with the completed DotMatch output:</p>
@@ -246,5 +247,5 @@ def demo_main(argv: Sequence[str] | None = None) -> int:
         return 2
     print("Synthetic first run verified: 9 reads, 5 target entries, 3 assignment policies.")
     print(f"Open: {Path(args.out_dir) / 'index.html'}")
-    print("No data was uploaded. This verifies software behaviour, not biological accuracy.")
+    print("No data was uploaded. This verifies software behavior, not biological accuracy.")
     return 0

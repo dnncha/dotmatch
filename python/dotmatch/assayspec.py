@@ -1713,9 +1713,10 @@ def _write_scaffold_readme(project_dir: Path, *, template: str, status: str, war
     if status == "draft":
         promote = (
             "\n## Promote To Ready\n\n"
-            "This scaffold wrote `status = \"draft\"` because inference confidence was low. "
+            "This scaffold wrote `status = \"draft\"` so you can review the inferred settings before counting. "
             "Review `inference_report.json` and `inference_candidates.tsv`, adjust `[extract]` if needed, "
-            "then set `status = \"ready\"` in `assay.toml` before production counting.\n"
+            "then run `dotmatch assay approve assay.toml` (or `dotmatch assay approve assay.toml --start` "
+            "to approve and run immediately).\n"
         )
     text = f"""# DotMatch Assay Project
 
@@ -1860,10 +1861,10 @@ def _write_scaffold_run_script(
         lines.extend(
             [
                 'if grep -qE \'^status = "draft"\' assay.toml; then',
-                '  echo "Draft assay.toml: ./run.sh will stop at preflight until you promote status to ready." >&2',
+                '  echo "Draft assay.toml: ./run.sh will stop at preflight until you approve it." >&2',
                 '  echo "  1. Review inference_report.json and assay_out/reliability_report.html" >&2',
-                '  echo "  2. Apply suggestions in assay_out/assay_fixes.tsv" >&2',
-                '  echo "  3. Set status = \\"ready\\" in assay.toml" >&2',
+                '  echo "  2. Apply suggestions in assay_out/assay_fixes.tsv if needed" >&2',
+                '  echo "  3. Run: dotmatch assay approve assay.toml (or add --start)" >&2',
                 "fi",
             ]
         )

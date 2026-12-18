@@ -1274,3 +1274,39 @@ def test_ambiguity_flags_cover_non_acgt_neighbours_and_every_k2_pair():
     assert _target_ambiguity_flags(targets("ACGTACGT", "ACGTACGN"), 1) == [1, 1]
     assert _target_ambiguity_flags(targets("AAAAAAAA", "AAAAAACC", "CCAAAAAA"), 2) == [1, 1, 1]
     assert list(_near_target_pairs(targets("ACGN", "ACGR"), 1)) == [(0, 1, 1)]
+
+
+def test_crispr_namespace_help_and_approve_forwarding(monkeypatch):
+    from dotmatch import cli
+
+    help_rc = subprocess.run(
+        [sys.executable, "-m", "dotmatch.cli", "crispr", "--help"],
+        check=False,
+        env=LEGACY_ENV,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert help_rc.returncode == 0, help_rc.stderr
+    assert "approve" in help_rc.stdout
+    assert "--link-reads" in help_rc.stdout
+
+    qs_help_rc = subprocess.run(
+        [sys.executable, "-m", "dotmatch.cli", "crispr", "quickstart", "--help"],
+        check=False,
+        env=LEGACY_ENV,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert qs_help_rc.returncode == 0, qs_help_rc.stderr
+    assert "--link-reads" in qs_help_rc.stdout
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(cli, "command_assay", lambda argv: calls.append(list(argv)) or 0)
+    assert cli.command_crispr_namespace(["approve", "proj/assay.toml", "--show", "--force"]) == 0
+    assert calls == [["approve", "proj/assay.toml", "--show", "--force"]]
+    calls.clear()
+    assert cli.command_crispr_namespace(["approve", "proj/assay.toml", "--start"]) == 0
+    assert calls == [["approve", "proj/assay.toml", "--start"]]
+

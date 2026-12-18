@@ -8,6 +8,7 @@ import html
 import json
 import math
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -655,10 +656,13 @@ def command_crispr_quickstart(args: argparse.Namespace) -> int:
         print(f"Run: {project / 'run.sh'}")
         if args.no_run or not args.accept_inference:
             if not args.no_run:
+                spec_path = str(project / "assay.toml")
+                approve_cmd = shlex.join(["dotmatch", "assay", "approve", spec_path])
+                approve_start_cmd = shlex.join(["dotmatch", "assay", "approve", spec_path, "--start"])
                 print(
                     "Draft project created; review inference_report.json and assay.toml. "
-                    "After confirming the settings, change status = \"draft\" to \"ready\" "
-                    "in assay.toml, then run dotmatch assay start with that file."
+                    f"After confirming the settings, run `{approve_cmd}` "
+                    f"(or `{approve_start_cmd}` to approve and start)."
                 )
             return 0
         spec_text = (project / "assay.toml").read_text(encoding="utf-8")
@@ -703,28 +707,58 @@ def command_crispr_namespace(argv: Sequence[str]) -> int:
 
     quickstart = sub.add_parser(
         "quickstart",
-        help="infer, preflight, and optionally run a CRISPR project from one or more FASTQ paths",
+        help="prepare a reviewable CRISPR project from one or more FASTQ paths (supports --link-reads)",
+        description=(
+            "Prepare a reviewable CRISPR project. Every FASTQ argument must resolve. "
+            "Inputs are copied by default; --link-reads keeps large FASTQs in place."
+        ),
     )
     quickstart.add_argument("--library", required=True, help="guide library CSV/TSV")
     quickstart.add_argument(
         "--fastq",
         required=True,
         action="append",
-        help="FASTQ path or glob; repeat for multiple samples",
+        help="FASTQ path or quoted glob; repeat for multiple inputs",
     )
-    quickstart.add_argument("--out", required=True, help="new project directory")
+    quickstart.add_argument("--out", required=True, help="new project directory; existing paths are refused")
+    quickstart.add_argument(
+        "--link-reads",
+        action="store_true",
+        help="symlink original FASTQs instead of copying; originals must stay available and unchanged",
+    )
     quickstart.add_argument("--threads", type=int, default=1)
     quickstart.add_argument("--max-reads", type=int, default=50000)
     quickstart.add_argument("--max-start", type=int, default=32)
     quickstart.add_argument(
         "--no-run",
         action="store_true",
-        help="create and infer the project, but leave execution for review",
+        help="leave the project in draft, even with --accept-inference",
     )
     quickstart.add_argument(
         "--accept-inference",
         action="store_true",
-        help="promote a draft inference to ready and run after reviewing the command inputs",
+        help="run if inference is ready; uncertain inference still requires manual review",
+    )
+
+    approve = sub.add_parser(
+        "approve",
+        help="review an inferred CRISPR AssaySpec and promote status from draft to ready",
+    )
+    approve.add_argument("spec")
+    approve.add_argument(
+        "--show",
+        action="store_true",
+        help="print the review summary without modifying assay.toml",
+    )
+    approve.add_argument(
+        "--start",
+        action="store_true",
+        help="promote status to ready and immediately run dotmatch assay start",
+    )
+    approve.add_argument(
+        "--force",
+        action="store_true",
+        help="approve even when inference_report.json contains blocking inference warnings or errors",
     )
 
     for name, help_text in {
@@ -788,6 +822,15 @@ def command_crispr_namespace(argv: Sequence[str]) -> int:
         ]
         if args.candidates:
             assay_args.extend(["--candidates", args.candidates])
+        return command_assay(assay_args)
+    if args.command == "approve":
+        assay_args = ["approve", args.spec]
+        if args.show:
+            assay_args.append("--show")
+        if args.start:
+            assay_args.append("--start")
+        if args.force:
+            assay_args.append("--force")
         return command_assay(assay_args)
     if args.command in {"check", "plan", "run", "start"}:
         return command_assay([args.command, args.spec])
