@@ -1352,7 +1352,6 @@ def test_crispr_qc_and_barcode_html_reports_use_shared_shell_and_scroll(tmp_path
 def test_python_fallback_count_and_validate_reverse_complement(tmp_path):
     targets = tmp_path / "targets.tsv"
     targets.write_text("target_id\ttarget_seq\tgene\nt0\tAACCGGTA\tG0\nt1\tCCGTAAGC\tG1\n", encoding="utf-8")
-    # rc(AACCGGTA)=TACCGGTT, rc(CCGTAAGC)=GCTTACGG
     reads = tmp_path / "reads.fastq"
     reads.write_text(
         "@r0\nTTACCGGTTGGG\n+\nIIIIIIIIIIII\n"

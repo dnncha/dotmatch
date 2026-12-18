@@ -2885,7 +2885,6 @@ for prefix in ("mt_single", "mt_skew4", "mt_skew2"):
                 raise SystemExit(f"QC summary mismatch for {prefix}_{metric} t={t}:\n{cur}\n!=\n{base}")
 PY
 
-# Native --reverse-complement tests on gzipped FASTQ inputs
 cat > "$TMPDIR/rc_guides.tsv" <<'RCGUIDES'
 guide_id	sequence	gene
 g0	AACCGGTA	GENE0
@@ -2893,8 +2892,6 @@ g1	CCGTAAGC	GENE1
 g2	GGTACCAT	GENE2
 RCGUIDES
 
-# Asymmetric flanking on raw reads: 1bp left ('T'), 8bp rc(guide), 3bp right ('GGG')
-# rc(AACCGGTA)=TACCGGTT, rc(CCGTAAGC)=GCTTACGG, rc(GGTACCAT)=ATGGTACC
 cat > "$TMPDIR/rc_reads.fastq" <<'RCFASTQ'
 @r_g0_exact
 TTACCGGTTGGG
