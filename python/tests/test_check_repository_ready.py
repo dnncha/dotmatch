@@ -56,7 +56,9 @@ def _write_minimal_repo(root: Path) -> None:
         ),
         ".github/workflows/ci.yml": "name: ci\npermissions:\n  contents: read\n",
         ".github/workflows/codeql.yml": (
-            "name: codeql\npermissions:\n  contents: read\n  security-events: write\n"
+            "name: codeql\npermissions:\n  contents: read\njobs:\n  analyze:\n"
+            "    permissions:\n      actions: read\n      contents: read\n"
+            "      packages: read\n      security-events: write\n"
         ),
         ".github/workflows/pages.yml": (
             "name: pages\npermissions:\n  contents: read\njobs:\n"
@@ -532,11 +534,45 @@ def test_repository_ready_rejects_top_level_write_permissions_in_pages_workflow(
     )
 
 
-def test_repository_ready_allows_single_job_workflow_top_level_write_permissions(tmp_path):
+def test_repository_ready_rejects_single_job_workflow_top_level_write_permissions(tmp_path):
     checker = _load_checker()
     _write_minimal_repo(tmp_path)
     (tmp_path / ".github" / "workflows" / "release-notes.yml").write_text(
         "name: release-notes\npermissions:\n  contents: write\njobs:\n  notes:\n    runs-on: ubuntu-latest\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any(
+        ".github/workflows/release-notes.yml" in failure and "top-level write permissions" in failure
+        for failure in result.failures
+    )
+
+
+def test_repository_ready_rejects_workflow_write_all_top_level_permissions(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "download-metrics.yml").write_text(
+        "name: download-metrics\npermissions: write-all\njobs:\n  refresh:\n    runs-on: ubuntu-latest\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any(
+        ".github/workflows/download-metrics.yml" in failure
+        and "top-level write permissions" in failure
+        for failure in result.failures
+    )
+
+
+def test_repository_ready_allows_job_scoped_write_permissions(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "release-notes.yml").write_text(
+        "name: release-notes\npermissions:\n  contents: read\njobs:\n  notes:\n"
+        "    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n",
         encoding="utf-8",
     )
 
