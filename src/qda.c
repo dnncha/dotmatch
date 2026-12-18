@@ -80,12 +80,12 @@ static void usage(const char *argv0) {
     fprintf(stderr, "  %s demux --barcodes barcodes.tsv|barcodes.csv --reads reads.fastq[.gz] --barcode-start N --barcode-length L|auto --k 0|1|2 --metric hamming|levenshtein [--ambiguity-policy radius|best] [--max-correction-qual Q] --out-dir demux_dir [--summary qc.json]\n", argv0);
     fprintf(stderr, "  %s bcl-demux --run-folder RUN --sample-sheet SampleSheet.csv --out-dir demux_dir --barcode-mismatches 0|1|1,1 [--threads N] (0=auto) [--gzip-level 0..9] [--emit-index-fastqs] [--summary summary.json]\n", argv0);
     fprintf(stderr, "  %s bcl-validate --dotmatch-out DIR --truth-out DIR\n", argv0);
-    fprintf(stderr, "  %s count --targets targets.tsv|targets.csv --reads reads.fastq[.gz] [--reads more.fastq.gz] --sample-label labels --target-start N --target-length L --k 0|1|2|3 --metric hamming|levenshtein [--hamming-index auto|query|precompute] [--max-correction-qual Q] [--ambiguity-policy radius|best] --offset-mode best|multi --out counts.tsv [--format dotmatch|mageck]\n", argv0);
-    fprintf(stderr, "  %s crispr-count --library guides.tsv|guides.csv --samples samples.tsv|samples.csv --guide-start N --guide-length L --k 0|1|2|3 [--ambiguity-policy radius|best] [--backend auto|cpu|gpu-metal-experimental] --out counts.mageck.tsv [--summary qc.json] [--sample-qc sample_qc.tsv]\n", argv0);
+    fprintf(stderr, "  %s count --targets targets.tsv|targets.csv --reads reads.fastq[.gz] [--reads more.fastq.gz] --sample-label labels --target-start N --target-length L --k 0|1|2|3 --metric hamming|levenshtein [--reverse-complement] [--hamming-index auto|query|precompute] [--max-correction-qual Q] [--ambiguity-policy radius|best] --offset-mode best|multi --out counts.tsv [--format dotmatch|mageck]\n", argv0);
+    fprintf(stderr, "  %s crispr-count --library guides.tsv|guides.csv --samples samples.tsv|samples.csv --guide-start N --guide-length L --k 0|1|2|3 [--reverse-complement] [--ambiguity-policy radius|best] [--backend auto|cpu|gpu-metal-experimental] --out counts.mageck.tsv [--summary qc.json] [--sample-qc sample_qc.tsv]\n", argv0);
     fprintf(stderr, "  %s guide-counter count --input reads.fastq[.gz]... --library guides.tsv|guides.csv --output prefix [--samples labels...] [--exact-match]\n", argv0);
-    fprintf(stderr, "  %s inspect-unmatched --targets targets.tsv|targets.csv --reads reads.fastq[.gz] --target-start N --target-length L --k 0|1 --top N --out top_unmatched.tsv [--low-quality-threshold Q]\n", argv0);
+    fprintf(stderr, "  %s inspect-unmatched --targets targets.tsv|targets.csv --reads reads.fastq[.gz] --target-start N --target-length L --k 0|1 [--reverse-complement] --top N --out top_unmatched.tsv [--low-quality-threshold Q]\n", argv0);
     fprintf(stderr, "  %s audit --targets targets.tsv|targets.csv --k 0|1|2|3 --out-dir audit_dir [--audit-mode auto|exact|fast]\n", argv0);
-    fprintf(stderr, "  %s validate --targets targets.tsv|targets.csv --reads reads.fastq[.gz] --target-start N --target-length L --k 0|1 [--metric hamming|levenshtein] [--indel-window 0|1] [--offset-mode best|multi] [--threads N] (0=auto) --oracle scan|edlib\n", argv0);
+    fprintf(stderr, "  %s validate --targets targets.tsv|targets.csv --reads reads.fastq[.gz] --target-start N --target-length L --k 0|1 [--metric hamming|levenshtein] [--reverse-complement] [--indel-window 0|1] [--offset-mode best|multi] [--threads N] (0=auto) --oracle scan|edlib\n", argv0);
 }
 
 static void help_manual(FILE *out, const char *argv0) {
@@ -221,6 +221,7 @@ static void count_help_manual(FILE *out, const char *argv0, int crispr_mode) {
     fprintf(out, "  --k 0|1|2|3              Maximum correction radius. Levenshtein supports k=0..2;\n");
     fprintf(out, "                           Hamming supports k=0..3 for fixed-length windows.\n");
     fprintf(out, "  --metric NAME            hamming for substitutions only; levenshtein for short indels.\n");
+    fprintf(out, "  --reverse-complement     Reverse-complement target sequences in memory before matching.\n");
     fprintf(out, "  --ambiguity-policy NAME  radius keeps all targets within k; best keeps only nearest targets.\n");
     fprintf(out, "  --ambiguous NAME         discard, include, or separate ambiguous counts.\n");
     fprintf(out, "  --indel-window N         Levenshtein-only extraction slack for insertion/deletion rescue.\n");
@@ -418,6 +419,54 @@ static int push_record_gene(seq_table *table, const char *id, size_t id_len, con
     uppercase_ascii(r->seq);
     r->len = seq_len;
     ++table->count;
+    return 0;
+}
+
+static char complement_base(char c) {
+    switch (c) {
+        case 'A':
+        case 'a':
+            return 'T';
+        case 'C':
+        case 'c':
+            return 'G';
+        case 'G':
+        case 'g':
+            return 'C';
+        case 'T':
+        case 't':
+            return 'A';
+        default:
+            return 'N';
+    }
+}
+
+static int reverse_complement_seq(const char *seq, char *out, size_t out_cap) {
+    size_t len = strlen(seq);
+    if (len + 1 > out_cap) return -1;
+    for (size_t i = 0; i < len; ++i) out[i] = complement_base(seq[len - 1 - i]);
+    out[len] = '\0';
+    return 0;
+}
+
+static int build_reverse_complement_table(const seq_table *src, seq_table *dst) {
+    memset(dst, 0, sizeof(*dst));
+    for (size_t i = 0; i < src->count; ++i) {
+        const seq_record *r = &src->records[i];
+        char *rc_seq = (char *)malloc(r->len + 1);
+        if (rc_seq == NULL) {
+            free_table(dst);
+            return -1;
+        }
+        for (size_t j = 0; j < r->len; ++j) rc_seq[j] = complement_base(r->seq[r->len - 1 - j]);
+        rc_seq[r->len] = '\0';
+        int push_rc = push_record_gene(dst, r->id, strlen(r->id), rc_seq, r->len, r->gene, strlen(r->gene));
+        free(rc_seq);
+        if (push_rc != 0) {
+            free_table(dst);
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -2332,6 +2381,7 @@ typedef struct count_sample_job {
     const hamming_lookup *hlookup;
     const levenshtein1_lookup *levlookup;
     const seq_table *targets;
+    const seq_table *search_targets;
     const char **target_ptrs;
     const size_t *target_lens;
     const char *reads_path;
@@ -4907,8 +4957,9 @@ static int count_sample_sequence(count_sample_job *job, const char *seq, size_t 
 
     const char *correction = "invalid";
     int quality_rejected = 0;
+    const seq_table *match_targets = job->search_targets != NULL ? job->search_targets : job->targets;
     if (result.status == QDALN_MATCH_UNIQUE && result.target_index >= 0 && result.best_distance > 0) {
-        seq_record *target = &job->targets->records[result.target_index];
+        seq_record *target = &match_targets->records[result.target_index];
         if (!quality_allows_unique_correction(seq, seq_len, qual, job->selected_offsets, 0, job->target_len,
                                               job->metric, job->indel_window, job->k, observed, target, result,
                                               job->max_correction_qual)) {
@@ -4917,7 +4968,7 @@ static int count_sample_sequence(count_sample_job *job, const char *seq, size_t 
         }
     }
     if (result.status == QDALN_MATCH_UNIQUE && result.target_index >= 0) {
-        seq_record *target = &job->targets->records[result.target_index];
+        seq_record *target = &match_targets->records[result.target_index];
         int kind = correction_kind(observed, strlen(observed), target->seq, target->len, result.best_distance);
         size_t slot = ((job->sample_index * job->targets->count + (size_t)result.target_index) * 5) + (size_t)kind;
         if (increment_count_slot(job, slot) != 0) return -1;
@@ -4960,6 +5011,7 @@ typedef struct count_samples_args {
     const hamming_lookup *hlookup;
     const levenshtein1_lookup *levlookup;
     const seq_table *targets;
+    const seq_table *search_targets;
     const char **target_ptrs;
     const size_t *target_lens;
     const string_list *reads;
@@ -5034,7 +5086,7 @@ static void *sample_queue_worker(void *arg) {
         pthread_mutex_unlock(&q->lock);
 
         count_sample_job job = {
-            args->index, args->hlookup, args->levlookup, args->targets, args->target_ptrs, args->target_lens,
+            args->index, args->hlookup, args->levlookup, args->targets, args->search_targets, args->target_ptrs, args->target_lens,
             args->reads->items[sample], args->labels->items[sample], sample, &args->selected_offsets[sample],
             args->target_len, args->k, args->metric, args->indel_window, args->counts, &args->stats_by_sample[sample],
             NULL, NULL, NULL, args->ambiguous_policy, args->assignment_policy, args->direct_hamming_counts,
@@ -5062,7 +5114,7 @@ static int run_count_samples_phase(const count_samples_args *args) {
     if (sample_threads <= 1 || args->reads->count <= 1) {
         for (size_t sample = 0; sample < args->reads->count; ++sample) {
             count_sample_job job = {
-                args->index, args->hlookup, args->levlookup, args->targets, args->target_ptrs, args->target_lens,
+                args->index, args->hlookup, args->levlookup, args->targets, args->search_targets, args->target_ptrs, args->target_lens,
                 args->reads->items[sample], args->labels->items[sample], sample, &args->selected_offsets[sample],
                 args->target_len, args->k, args->metric, args->indel_window, args->counts, &args->stats_by_sample[sample],
                 args->assignments, args->ambiguous_out, args->unmatched_out, args->ambiguous_policy,
@@ -5489,6 +5541,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     size_t threads = 0;
     int max_correction_qual = -1;
     int k = -1;
+    int reverse_complement = 0;
     count_backend_mode backend_mode = COUNT_BACKEND_AUTO;
     string_list reads = {0};
     string_list labels = {0};
@@ -5600,6 +5653,8 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
             }
         } else if (strcmp(arg, "--metal-validate") == 0) {
             metal_validate = 1;
+        } else if (strcmp(arg, "--reverse-complement") == 0) {
+            reverse_complement = 1;
         } else if (strcmp(arg, "--threads") == 0 && i < argc) {
             if (parse_size_value(argv[i++], &threads) != 0) {
                 usage(argv0);
@@ -5720,6 +5775,8 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     int count_only = assignments_path == NULL && ambiguous_path == NULL && unmatched_path == NULL;
 
     seq_table targets = {0};
+    seq_table search_targets = {0};
+    const seq_table *active_targets = &targets;
     qdaln_index *index = NULL;
     hamming_lookup hlookup = {0};
     hamming_lookup offset_lookup = {0};
@@ -5785,6 +5842,13 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
         fprintf(stderr, "--metric hamming requires every target to have --target-length bases\n");
         goto done;
     }
+    if (reverse_complement) {
+        if (build_reverse_complement_table(&targets, &search_targets) != 0) {
+            fprintf(stderr, "out of memory\n");
+            goto done;
+        }
+        active_targets = &search_targets;
+    }
     target_index_seconds = seconds_now() - phase_start_seconds;
 
     int hamming_lookup_eligible = hamming_lookup_counts_eligible(
@@ -5801,11 +5865,11 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
                   offsets_mode == OFFSET_MODE_MULTI));
         int lookup_rc = 0;
         if (k == 0) {
-            lookup_rc = build_hamming_exact_lookup(&targets, target_len, &hlookup);
+            lookup_rc = build_hamming_exact_lookup(active_targets, target_len, &hlookup);
         } else if (use_mismatch_precompute_now) {
-            lookup_rc = build_hamming_lookup(&targets, target_len, &hlookup);
+            lookup_rc = build_hamming_lookup(active_targets, target_len, &hlookup);
         } else {
-            lookup_rc = build_hamming_seed_lookup(&targets, target_len, &hlookup);
+            lookup_rc = build_hamming_seed_lookup(active_targets, target_len, &hlookup);
         }
         if (lookup_rc != 0) {
             fprintf(stderr, "failed to build Hamming lookup\n");
@@ -5831,11 +5895,11 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     int need_general_index = !direct_hamming_counts || (auto_offset != 0 && may_use_metal && offsets_mode != OFFSET_MODE_MULTI);
     if (need_general_index) {
         phase_start_seconds = seconds_now();
-        if (build_target_arrays(&targets, &target_ptrs, &target_lens) != 0) {
+        if (build_target_arrays(active_targets, &target_ptrs, &target_lens) != 0) {
             fprintf(stderr, "out of memory\n");
             goto done;
         }
-        index = qdaln_index_build(target_ptrs, target_lens, targets.count);
+        index = qdaln_index_build(target_ptrs, target_lens, active_targets->count);
         if (index == NULL) {
             fprintf(stderr, "failed to build target index\n");
             goto done;
@@ -5867,9 +5931,9 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
 
     if (strcmp(format, "dotmatch") == 0) {
         if (direct_hamming_counts && hlookup.ready && metric == COUNT_METRIC_HAMMING && (k == 0 || k == 1)) {
-            for (size_t ti = 0; ti < targets.count; ++ti) {
+            for (size_t ti = 0; ti < active_targets->count; ++ti) {
                 uint64_t code = 0;
-                if (!dna2_code_local(targets.records[ti].seq, hlookup.target_len, &code)) continue;
+                if (!dna2_code_local(active_targets->records[ti].seq, hlookup.target_len, &code)) continue;
                 const hamming_lookup_entry *exact_entry = hamming_lookup_find_exact(&hlookup, code);
                 if (exact_entry != NULL && exact_entry->match_count > 1) {
                     ambiguous_nearby[ti] = 1;
@@ -5903,11 +5967,11 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
                 ambiguous_nearby[ti] = found_other ? 1 : 0;
             }
         } else {
-            for (size_t ti = 0; ti < targets.count; ++ti) {
+            for (size_t ti = 0; ti < active_targets->count; ++ti) {
                 qdaln_match_result r;
                 qdaln_index_stats s;
-                const char *seq_ptr = targets.records[ti].seq;
-                size_t seq_len = targets.records[ti].len;
+                const char *seq_ptr = active_targets->records[ti].seq;
+                size_t seq_len = active_targets->records[ti].len;
                 int assign_rc = metric == COUNT_METRIC_HAMMING
                         ? qdaln_index_assign_hamming_stats(index, &seq_ptr, &seq_len, 1, k, &r, &s)
                         : qdaln_index_assign_stats(index, &seq_ptr, &seq_len, 1, k, &r, &s);
@@ -5958,7 +6022,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
         phase_start_seconds = seconds_now();
         const hamming_lookup *offset_lookup_ptr = hlookup.ready ? &hlookup : NULL;
         if (metric == COUNT_METRIC_HAMMING && offset_lookup_ptr == NULL) {
-            int lookup_rc = build_hamming_exact_lookup(&targets, target_len, &offset_lookup);
+            int lookup_rc = build_hamming_exact_lookup(active_targets, target_len, &offset_lookup);
             if (lookup_rc != 0) {
                 fprintf(stderr, "failed to build offset detection lookup\n");
                 goto done;
@@ -5984,7 +6048,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
             assignments, ambiguous_out, unmatched_out, assignment_policy);
     if (direct_levenshtein_counts) {
         phase_start_seconds = seconds_now();
-        int lookup_rc = build_levenshtein1_lookup(&targets, target_len, &levlookup);
+        int lookup_rc = build_levenshtein1_lookup(active_targets, target_len, &levlookup);
         if (lookup_rc != 0) {
             fprintf(stderr, "failed to build Levenshtein k=1 lookup\n");
             goto done;
@@ -5998,11 +6062,11 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     }
     if (metal_hamming_count_eligible(backend_mode, hamming_lookup_eligible, assignment_policy, k,
                                      max_selected_offsets, fused_offset_detection)) {
-        int pack_rc = build_packed_target_codes(&targets, target_len, &metal_target_codes);
+        int pack_rc = build_packed_target_codes(active_targets, target_len, &metal_target_codes);
         if (pack_rc == 1) {
             metal_hamming_counts = 1;
             direct_hamming_counts = 0;
-            count_engine = metal_count_engine_name(targets.count);
+            count_engine = metal_count_engine_name(active_targets->count);
             backend_effective = "gpu-metal-experimental";
         } else if (pack_rc < 0) {
             goto done;
@@ -6028,7 +6092,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     if (use_precomputed_hamming && (!hlookup.ready || hlookup.mismatch == NULL)) {
         phase_start_seconds = seconds_now();
         free_hamming_lookup(&hlookup);
-        int lookup_rc = build_hamming_lookup(&targets, target_len, &hlookup);
+        int lookup_rc = build_hamming_lookup(active_targets, target_len, &hlookup);
         if (lookup_rc != 0) {
             fprintf(stderr, "failed to build Hamming lookup\n");
             goto done;
@@ -6068,7 +6132,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
         }
     }
     count_samples_args sample_args = {
-        index, &hlookup, &levlookup, &targets, target_ptrs, target_lens, &reads, &labels, selected_offsets, target_len, k, metric,
+        index, &hlookup, &levlookup, &targets, active_targets, target_ptrs, target_lens, &reads, &labels, selected_offsets, target_len, k, metric,
         indel_window, counts, stats_by_sample, assignments, ambiguous_out, unmatched_out, ambiguous_policy,
         assignment_policy, direct_hamming_counts, metal_hamming_counts, metal_target_codes, fused_offset_detection,
         target_start, auto_offset, auto_offset_sample, offsets_mode, offset_min_fraction, effective_read_threads,
@@ -6278,8 +6342,8 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
             fprintf(summary, "null");
         }
         fprintf(summary,
-                ",\n  \"indel_window\": %zu,\n  \"target_start\": %zu,\n  \"auto_offset\": %zu,\n  \"offset_mode\": \"%s\",\n  \"offset_min_fraction\": %.17g,\n  \"offset_detection_strategy\": \"%s\",\n  \"backend_requested\": \"%s\",\n  \"backend_effective\": \"%s\",\n  \"metal_device\": ",
-                indel_window, target_start, auto_offset, offset_mode_name(offsets_mode), offset_min_fraction,
+                ",\n  \"indel_window\": %zu,\n  \"reverse_complement\": %s,\n  \"target_start\": %zu,\n  \"auto_offset\": %zu,\n  \"offset_mode\": \"%s\",\n  \"offset_min_fraction\": %.17g,\n  \"offset_detection_strategy\": \"%s\",\n  \"backend_requested\": \"%s\",\n  \"backend_effective\": \"%s\",\n  \"metal_device\": ",
+                indel_window, reverse_complement ? "true" : "false", target_start, auto_offset, offset_mode_name(offsets_mode), offset_min_fraction,
                 offset_detection_strategy, count_backend_mode_name(backend_mode), backend_effective);
         if (metal_hamming_counts && qdmetal_device_name() != NULL) {
             fprintf(summary, "\"%s\"", qdmetal_device_name());
@@ -6393,6 +6457,7 @@ done:
         for (size_t sample = 0; sample < reads.count; ++sample) free_offset_list(&selected_offsets[sample]);
     }
     free(selected_offsets);
+    free_table(&search_targets);
     free_table(&targets);
     free_string_list(&reads);
     free_string_list(&labels);
@@ -7836,33 +7901,6 @@ static int contains_base_n(const char *seq) {
     return 0;
 }
 
-static char complement_base(char c) {
-    switch (c) {
-        case 'A':
-        case 'a':
-            return 'T';
-        case 'C':
-        case 'c':
-            return 'G';
-        case 'G':
-        case 'g':
-            return 'C';
-        case 'T':
-        case 't':
-            return 'A';
-        default:
-            return 'N';
-    }
-}
-
-static int reverse_complement_seq(const char *seq, char *out, size_t out_cap) {
-    size_t len = strlen(seq);
-    if (len + 1 > out_cap) return -1;
-    for (size_t i = 0; i < len; ++i) out[i] = complement_base(seq[len - 1 - i]);
-    out[len] = '\0';
-    return 0;
-}
-
 static int nearest_target_for_query(const seq_table *targets, const char *query, int *nearest_index, int *nearest_dist) {
     *nearest_index = -1;
     *nearest_dist = -1;
@@ -7930,6 +7968,7 @@ static int run_inspect_unmatched(const char *argv0, int argc, char **argv) {
     char adapter[1024] = "";
     int low_quality_threshold = -1;
     int k = -1;
+    int reverse_complement = 0;
 
     int i = 2;
     while (i < argc) {
@@ -7978,6 +8017,8 @@ static int run_inspect_unmatched(const char *argv0, int argc, char **argv) {
                 usage(argv0);
                 return 2;
             }
+        } else if (strcmp(arg, "--reverse-complement") == 0) {
+            reverse_complement = 1;
         } else if (strcmp(arg, "--out") == 0 && i < argc) {
             out_path = argv[i++];
         } else {
@@ -7991,6 +8032,8 @@ static int run_inspect_unmatched(const char *argv0, int argc, char **argv) {
     }
 
     seq_table targets = {0};
+    seq_table search_targets = {0};
+    const seq_table *active_targets = &targets;
     const char **target_ptrs = NULL;
     size_t *target_lens = NULL;
     qdaln_index *index = NULL;
@@ -8003,11 +8046,18 @@ static int run_inspect_unmatched(const char *argv0, int argc, char **argv) {
         fprintf(stderr, "failed to read targets\n");
         goto done;
     }
-    if (build_target_arrays(&targets, &target_ptrs, &target_lens) != 0) {
+    if (reverse_complement) {
+        if (build_reverse_complement_table(&targets, &search_targets) != 0) {
+            fprintf(stderr, "out of memory\n");
+            goto done;
+        }
+        active_targets = &search_targets;
+    }
+    if (build_target_arrays(active_targets, &target_ptrs, &target_lens) != 0) {
         fprintf(stderr, "out of memory\n");
         goto done;
     }
-    index = qdaln_index_build(target_ptrs, target_lens, targets.count);
+    index = qdaln_index_build(target_ptrs, target_lens, active_targets->count);
     if (index == NULL) {
         fprintf(stderr, "failed to build target index\n");
         goto done;
@@ -8092,11 +8142,11 @@ static int run_inspect_unmatched(const char *argv0, int argc, char **argv) {
         const char *reason = "wrong_length";
         char rc_seq[8192] = "";
         if (strcmp(unmatched.entries[ui].seq, "<invalid>") != 0 &&
-            nearest_target_for_query(&targets, unmatched.entries[ui].seq, &nearest_index, &nearest_dist) == 0) {
+            nearest_target_for_query(active_targets, unmatched.entries[ui].seq, &nearest_index, &nearest_dist) == 0) {
             if (nearest_index >= 0) {
                 nearest_id = targets.records[nearest_index].id;
                 int kind = correction_kind(unmatched.entries[ui].seq, strlen(unmatched.entries[ui].seq),
-                                           targets.records[nearest_index].seq, targets.records[nearest_index].len,
+                                           active_targets->records[nearest_index].seq, active_targets->records[nearest_index].len,
                                            nearest_dist);
                 edit_class = correction_name(kind);
             }
@@ -8109,7 +8159,7 @@ static int run_inspect_unmatched(const char *argv0, int argc, char **argv) {
             }
             if (unmatched.entries[ui].offset_hint != 0) reason = "offset_shift_candidate";
             if (reverse_complement_seq(unmatched.entries[ui].seq, rc_seq, sizeof(rc_seq)) == 0 &&
-                nearest_target_for_query(&targets, rc_seq, &rc_nearest_index, &rc_nearest_dist) == 0 &&
+                nearest_target_for_query(active_targets, rc_seq, &rc_nearest_index, &rc_nearest_dist) == 0 &&
                 rc_nearest_index >= 0) {
                 rc_nearest_id = targets.records[rc_nearest_index].id;
                 if (unmatched.entries[ui].offset_hint == 0 &&
@@ -8133,6 +8183,7 @@ done:
     free(target_ptrs);
     free(target_lens);
     free_unmatched_table(&unmatched);
+    free_table(&search_targets);
     free_table(&targets);
     return rc;
 }
@@ -10150,6 +10201,7 @@ static int run_validate(const char *argv0, int argc, char **argv) {
     double offset_min_fraction = 0.005;
     count_metric metric = COUNT_METRIC_LEVENSHTEIN;
     int k = -1;
+    int reverse_complement = 0;
 
     int i = 2;
     while (i < argc) {
@@ -10221,6 +10273,8 @@ static int run_validate(const char *argv0, int argc, char **argv) {
                 usage(argv0);
                 return 2;
             }
+        } else if (strcmp(arg, "--reverse-complement") == 0) {
+            reverse_complement = 1;
         } else if (strcmp(arg, "--threads") == 0 && i < argc) {
             if (parse_size_value(argv[i++], &threads) != 0) {
                 usage(argv0);
@@ -10252,6 +10306,10 @@ static int run_validate(const char *argv0, int argc, char **argv) {
             fprintf(stderr, "--oracle edlib is only valid with --metric levenshtein\n");
             return 2;
         }
+        if (reverse_complement) {
+            fprintf(stderr, "--reverse-complement is not supported with --oracle edlib\n");
+            return 2;
+        }
         int status = run_edlib_validate_helper(targets_path, reads_path, target_start, target_len, k, indel_window,
                                                sample_limit, auto_offset, auto_offset_sample, offsets_mode,
                                                offset_min_fraction, threads);
@@ -10263,6 +10321,8 @@ static int run_validate(const char *argv0, int argc, char **argv) {
     }
 
     seq_table targets = {0};
+    seq_table search_targets = {0};
+    const seq_table *active_targets = &targets;
     fastq_reader reader = {0};
     qdaln_index *index = NULL;
     const char **target_ptrs = NULL;
@@ -10276,11 +10336,18 @@ static int run_validate(const char *argv0, int argc, char **argv) {
         fprintf(stderr, "failed to read targets\n");
         goto done;
     }
-    if (build_target_arrays(&targets, &target_ptrs, &target_lens) != 0) {
+    if (reverse_complement) {
+        if (build_reverse_complement_table(&targets, &search_targets) != 0) {
+            fprintf(stderr, "out of memory\n");
+            goto done;
+        }
+        active_targets = &search_targets;
+    }
+    if (build_target_arrays(active_targets, &target_ptrs, &target_lens) != 0) {
         fprintf(stderr, "out of memory\n");
         goto done;
     }
-    index = qdaln_index_build(target_ptrs, target_lens, targets.count);
+    index = qdaln_index_build(target_ptrs, target_lens, active_targets->count);
     if (index == NULL) {
         fprintf(stderr, "failed to build target index\n");
         goto done;
@@ -10329,8 +10396,8 @@ static int run_validate(const char *argv0, int argc, char **argv) {
         fprintf(stderr, "malformed FASTQ input\n");
         goto done;
     }
-    printf("{\n  \"oracle\": \"native_scan\",\n  \"checked_reads\": %zu,\n  \"mismatches\": %zu,\n  \"k\": %d,\n  \"metric\": \"%s\",\n  \"target_start\": %zu,\n  \"target_length\": %zu,\n  \"offset_mode\": \"%s\",\n  \"selected_target_starts\": [",
-           checked, mismatches, k, metric_name(metric), target_start, target_len, offset_mode_name(offsets_mode));
+    printf("{\n  \"oracle\": \"native_scan\",\n  \"checked_reads\": %zu,\n  \"mismatches\": %zu,\n  \"k\": %d,\n  \"metric\": \"%s\",\n  \"reverse_complement\": %s,\n  \"target_start\": %zu,\n  \"target_length\": %zu,\n  \"offset_mode\": \"%s\",\n  \"selected_target_starts\": [",
+           checked, mismatches, k, metric_name(metric), reverse_complement ? "true" : "false", target_start, target_len, offset_mode_name(offsets_mode));
     for (size_t oi = 0; oi < offsets.count; ++oi) {
         if (oi != 0) printf(", ");
         printf("%zu", offsets.items[oi]);
@@ -10344,6 +10411,7 @@ done:
     free_offset_list(&offsets);
     free(target_ptrs);
     free(target_lens);
+    free_table(&search_targets);
     free_table(&targets);
     return rc;
 }

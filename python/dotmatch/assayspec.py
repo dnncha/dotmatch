@@ -375,9 +375,6 @@ def compile_assay_plan(assay: AssaySpec) -> AssayPlan:
     if assay.mode == "count":
         audit_dir = out_dir / "audit"
         artifacts["audit"] = audit_dir
-        if _extract_orientation(assay) == "reverse_complement":
-            for sample in _samples(assay.data):
-                artifacts[f"oriented_fastq_{sample['id']}"] = _oriented_sample_path(assay, sample)
         steps.append(PlanStep("audit", _audit_cmd(_spec_path(assay, "targets"), audit_dir, assay.k), warning_ok=True))
         samples_path = out_dir / "assay_samples.tsv"
         generated["samples"] = samples_path
@@ -420,7 +417,6 @@ def format_plan(plan: AssayPlan) -> str:
 def run_assay_plan(plan: AssayPlan, *, skip_audit: bool = False) -> int:
     out_dir = plan.spec.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    _write_oriented_inputs(plan)
     _write_generated_files(plan)
     _write_normalized_spec(plan)
     manifest: dict[str, Any] = {
@@ -1355,19 +1351,24 @@ def _score_windows(
     orientations: Sequence[str] = ("forward",),
 ) -> list[dict[str, Any]]:
     lengths = sorted(set(len(seq) for seq in targets))
-    matcher_by_len = {length: Matcher([seq for seq in targets if len(seq) == length]) for length in lengths}
+    raw_reads = list(reads)
     candidates: list[dict[str, Any]] = []
-    try:
-        for orientation in orientations:
-            if orientation not in EXTRACT_ORIENTATIONS:
-                raise AssaySpecError(f"unsupported inference orientation: {orientation}")
-            oriented_reads = list(reads) if orientation == "forward" else [_reverse_complement(seq) for seq in reads]
+    for orientation in orientations:
+        if orientation not in EXTRACT_ORIENTATIONS:
+            raise AssaySpecError(f"unsupported inference orientation: {orientation}")
+        oriented_targets = (
+            list(targets) if orientation == "forward" else [_reverse_complement(seq) for seq in targets]
+        )
+        matcher_by_len = {
+            length: Matcher([seq for seq in oriented_targets if len(seq) == length]) for length in lengths
+        }
+        try:
             for length in lengths:
                 matcher = matcher_by_len[length]
-                upper = min(max_start, max((len(seq) - length for seq in oriented_reads), default=0))
+                upper = min(max_start, max((len(seq) - length for seq in raw_reads), default=0))
                 for start in range(upper + 1):
-                    observed = [seq[start : start + length] for seq in oriented_reads if start + length <= len(seq)]
-                    invalid = len(oriented_reads) - len(observed)
+                    observed = [seq[start : start + length] for seq in raw_reads if start + length <= len(seq)]
+                    invalid = len(raw_reads) - len(observed)
                     if observed:
                         results = matcher.assign_hamming(observed, k=1)
                     else:
@@ -1376,7 +1377,7 @@ def _score_windows(
                     exact = sum(1 for result in results if result.status == MATCH_UNIQUE and result.best_distance == 0)
                     ambiguous = sum(1 for result in results if result.status == MATCH_AMBIGUOUS)
                     no_match = sum(1 for result in results if result.status == MATCH_NONE)
-                    total = len(oriented_reads)
+                    total = len(raw_reads)
                     valid = len(observed)
                     assignment_rate = unique / total if total else 0.0
                     exact_rate = exact / total if total else 0.0
@@ -1405,9 +1406,9 @@ def _score_windows(
                             "score": round(score, 8),
                         }
                     )
-    finally:
-        for matcher in matcher_by_len.values():
-            matcher.close()
+        finally:
+            for matcher in matcher_by_len.values():
+                matcher.close()
     candidates.sort(
         key=lambda item: (
             -float(item["score"]),
@@ -1957,6 +1958,8 @@ def _autopsy_count(assay: AssaySpec, native: Path, out_dir: Path, findings: list
             "--out",
             str(top),
         ]
+        if _extract_orientation(assay) == "reverse_complement":
+            cmd.append("--reverse-complement")
         subprocess.run(cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         _add_top_unmatched_findings(top, findings, sample_id)
 
@@ -2272,6 +2275,8 @@ def _compile_count(assay: AssaySpec, steps: list[PlanStep], artifacts: dict[str,
     ]
     if assay.assay_type != "crispr":
         cmd.extend(["--format", format_name])
+    if _extract_orientation(assay) == "reverse_complement":
+        cmd.append("--reverse-complement")
     _add_assignment_options(cmd, assignment)
     backend = assay.backend
     backend_mode = str(backend.get("mode", "auto"))
@@ -2341,6 +2346,8 @@ def _compile_count(assay: AssaySpec, steps: list[PlanStep], artifacts: dict[str,
     ]
     if "indel_window" in assignment:
         validate.extend(["--indel-window", str(assignment["indel_window"])])
+    if _extract_orientation(assay) == "reverse_complement":
+        validate.append("--reverse-complement")
     steps.append(PlanStep("validate", validate))
 
 
@@ -2469,61 +2476,8 @@ def _extract_orientation(assay: AssaySpec) -> str:
     return str(_table(assay.data, "extract").get("orientation", "forward"))
 
 
-def _oriented_sample_path(assay: AssaySpec, sample: Mapping[str, Any]) -> Path:
-    sample_id = str(sample["id"])
-    return assay.out_dir / "oriented_inputs" / f"{sample_id}.reverse-complement.fastq"
-
-
 def _execution_fastq(assay: AssaySpec, sample: Mapping[str, Any]) -> Path:
-    if _extract_orientation(assay) == "reverse_complement":
-        return _oriented_sample_path(assay, sample)
     return _path_from_spec(assay.path, str(sample["fastq"]), allow_absolute=True, name="samples.fastq")
-
-
-def _write_oriented_inputs(plan: AssayPlan) -> None:
-    """Write local-only reverse-complement FASTQ derivatives when requested.
-
-    The declared raw input remains immutable and is the input recorded in the
-    handoff.  Derived reads stay under the assay output directory and are never
-    included in the raw-data-free review bundle.
-    """
-
-    if plan.spec.mode != "count" or _extract_orientation(plan.spec) == "forward":
-        return
-    for sample in _samples(plan.spec.data):
-        source = _path_from_spec(
-            plan.spec.path,
-            str(sample["fastq"]),
-            allow_absolute=True,
-            name="samples.fastq",
-        )
-        destination = _oriented_sample_path(plan.spec, sample)
-        if destination.exists():
-            raise AssaySpecError(f"refusing to overwrite derived oriented FASTQ: {destination}")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        opener = gzip.open if str(source).endswith(".gz") else Path.open
-        with opener(source, "rt", encoding="utf-8") as src, destination.open("x", encoding="utf-8", newline="\n") as dst:
-            record = 0
-            while True:
-                header = src.readline()
-                if not header:
-                    break
-                sequence = src.readline()
-                plus = src.readline()
-                quality = src.readline()
-                record += 1
-                if not sequence or not plus or not quality:
-                    raise AssaySpecError(f"truncated FASTQ record {record} in {source}")
-                if not header.startswith("@") or not plus.startswith("+"):
-                    raise AssaySpecError(f"invalid FASTQ record {record} in {source}")
-                seq = sequence.rstrip("\n\r")
-                qual = quality.rstrip("\n\r")
-                if len(seq) != len(qual):
-                    raise AssaySpecError(f"FASTQ sequence/quality length mismatch at record {record} in {source}")
-                dst.write(header.rstrip("\n\r") + "\n")
-                dst.write(_reverse_complement(seq) + "\n")
-                dst.write(plus.rstrip("\n\r") + "\n")
-                dst.write(qual[::-1] + "\n")
 
 
 def _write_generated_files(plan: AssayPlan) -> None:
@@ -4273,7 +4227,7 @@ def _build_assay_fixes(
                 "orientation",
                 current_orientation,
                 candidate_orientation,
-                "Inference ranked a different read orientation; use the locally derived oriented FASTQ before rerunning.",
+                "Inference ranked a different read orientation; update extract.orientation so counting uses native --reverse-complement.",
             )
         if candidate_metric in METRICS and str(candidate_metric) != str(current_metric):
             add(
