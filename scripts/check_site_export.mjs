@@ -15,7 +15,44 @@ for (const path of ['', 'crispr-guide-counting', 'tools/library-safety', 'assign
 }
 const sitemap = readFileSync('out/sitemap.xml', 'utf8');
 for (const path of ['', 'crispr-guide-counting/', 'tools/library-safety/', 'assignment-sensitivity/']) assert(sitemap.includes(`<loc>${site}/${path}</loc>`), `Sitemap missing ${path}`);
-console.log('Four exported directory routes, rendered headings, internal links, canonicals, and sitemap verified');
+const robotsTxt = readFileSync('out/robots.txt', 'utf8');
+const sitemapLines = robotsTxt.split(/\r?\n/).filter(line => line.startsWith('Sitemap:'));
+assert.deepEqual(sitemapLines, [`Sitemap: ${site}/sitemap.xml`], `Unexpected robots.txt sitemap lines: ${robotsTxt}`);
+assert(!sitemapLines[0].replace(/^Sitemap:\s*https?:\/\//, '').includes('//'), `Double slash in robots.txt sitemap: ${sitemapLines[0]}`);
+
+const expectedJsonLdTypes = {
+  '': ['WebSite', 'SoftwareApplication'],
+  'crispr-guide-counting': ['BreadcrumbList', 'TechArticle'],
+  'assignment-sensitivity': ['BreadcrumbList', 'TechArticle'],
+  'tools/library-safety': ['BreadcrumbList', 'WebApplication'],
+};
+for (const [path, types] of Object.entries(expectedJsonLdTypes)) {
+  const html = readFileSync(join('out', path, 'index.html'), 'utf8');
+  const scripts = [...html.matchAll(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)];
+  assert(scripts.length >= 1, `${path}: missing JSON-LD script block`);
+  const nodes = scripts.flatMap(match => {
+    const parsed = JSON.parse(match[1]);
+    return Array.isArray(parsed['@graph']) ? parsed['@graph'] : [parsed];
+  });
+  for (const type of types) {
+    assert(nodes.some(node => node['@type'] === type), `${path}: missing JSON-LD @type ${type}`);
+  }
+  if (path === '') {
+    const appNode = nodes.find(node => node['@type'] === 'SoftwareApplication');
+    assert.equal(appNode.url, `${site}/`);
+    assert.equal(appNode.applicationCategory, 'DeveloperApplication');
+    assert.equal(appNode.applicationSubCategory, 'Bioinformatics software');
+    assert.equal(appNode.offers?.['@type'], 'Offer');
+    assert.equal(appNode.offers?.price, '0');
+  }
+  if (path === 'tools/library-safety') {
+    const webAppNode = nodes.find(node => node['@type'] === 'WebApplication');
+    assert.equal(webAppNode.url, `${site}/tools/library-safety/`);
+    assert.equal(webAppNode.offers?.['@type'], 'Offer');
+    assert.equal(webAppNode.offers?.price, '0');
+  }
+}
+console.log('Four exported directory routes, rendered headings, internal links, canonicals, JSON-LD, robots.txt, and sitemap verified');
 
 const demoReport = 'examples/assignment-review/report.html';
 const demoArchive = 'examples/assignment-review/dotmatch-review-example.zip';
@@ -28,4 +65,7 @@ assert(sensitivityPage.includes(`href="${base}/${demoArchive}"`), 'Portable exam
 const demoHtml = readFileSync(join('out', demoReport), 'utf8');
 assert(demoHtml.includes('Synthetic example — not biological data.'), 'Demo must be visibly labelled');
 assert(demoHtml.includes('id="review-data"'), 'Demo must use the real report renderer');
-console.log('Native viewer report, portable download and base-path links verified');
+assert(demoHtml.includes('<meta name="robots" content="noindex, follow">'), 'Demo must include noindex, follow');
+assert(demoHtml.includes('<meta name="description" content="'), 'Demo must include meta description');
+assert(demoHtml.includes(`<link rel="canonical" href="${site}/assignment-sensitivity/">`), 'Demo canonical must target /assignment-sensitivity/');
+console.log('Native viewer report, SEO controls, portable download and base-path links verified');
