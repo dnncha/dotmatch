@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { auditLibrary, formatTargetsTsv, LIMITS, parseLibraryWithMeta, type Progress, type SafetyReport } from "../../../lib/library-safety";
+import { auditLibrary, formatTargetsTsv, LIMITS, parseLibraryWithMeta, type Progress, type SafetyReport, type TargetAudit } from "../../../lib/library-safety";
 import styles from "../../research.module.css";
 
 const example = "target_id\tsequence\nsynthetic_a\tACGTACGT\nsynthetic_b\tACGTTCGA\nsynthetic_c\tTGCATGCA";
@@ -17,6 +17,21 @@ function formatTableStatus(matchCount: number, totalCount: number, pageIndex: nu
   const start = pageIndex * PAGE_SIZE + 1;
   const end = Math.min((pageIndex + 1) * PAGE_SIZE, matchCount);
   return `Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${matchCount.toLocaleString()} matching ${matchCount === 1 ? "target" : "targets"} (${totalCount.toLocaleString()} total), page ${pageIndex + 1} of ${totalPages}.`;
+}
+
+function hammingDistance(a: string, b: string): number {
+  let diff = 0;
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) if (a[i] !== b[i]) diff++;
+  return diff + Math.abs(a.length - b.length);
+}
+
+function matchesStatusFilter(row: TargetAudit, filter: StatusFilter): boolean {
+  if (filter === "k0") return row.exact_ambiguous_k0;
+  if (filter === "k1") return row.exact_ambiguous_k1;
+  if (filter === "substitutions") return row.ambiguous_single_substitutions > 0;
+  if (filter === "collision_free") return !row.exact_ambiguous_k1 && row.ambiguous_single_substitutions === 0;
+  return true;
 }
 
 export function LibraryExplorer() {
@@ -235,21 +250,58 @@ export function LibraryExplorer() {
 
   const hasGenes = useMemo(() => sortedTargets.some(row => Boolean(row.gene)), [sortedTargets]);
 
+  const targetById = useMemo(() => {
+    const map = new Map<string, TargetAudit>();
+    for (const row of sortedTargets) map.set(row.id, row);
+    return map;
+  }, [sortedTargets]);
+
+  const categoryCounts = useMemo(() => {
+    let k0 = 0, k1 = 0, substitutions = 0, collisionFree = 0;
+    for (const row of sortedTargets) {
+      if (row.exact_ambiguous_k0) k0++;
+      if (row.exact_ambiguous_k1) k1++;
+      if (row.ambiguous_single_substitutions > 0) substitutions++;
+      if (!row.exact_ambiguous_k1 && row.ambiguous_single_substitutions === 0) collisionFree++;
+    }
+    return { all: sortedTargets.length, k0, k1, substitutions, collisionFree };
+  }, [sortedTargets]);
+
   const filteredRows = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return sortedTargets.filter(row => {
-      if (statusFilter === "k0" && !row.exact_ambiguous_k0) return false;
-      if (statusFilter === "k1" && !row.exact_ambiguous_k1) return false;
-      if (statusFilter === "substitutions" && row.ambiguous_single_substitutions === 0) return false;
-      if (statusFilter === "collision_free" && (row.exact_ambiguous_k1 || row.ambiguous_single_substitutions > 0)) return false;
+      if (!matchesStatusFilter(row, statusFilter)) return false;
       if (!query) return true;
       return (
         row.id.toLowerCase().includes(query) ||
         (row.gene ? row.gene.toLowerCase().includes(query) : false) ||
-        row.sequence.toLowerCase().includes(query)
+        row.sequence.toLowerCase().includes(query) ||
+        row.colliding_partner_ids.some(partnerId => partnerId.toLowerCase().includes(query))
       );
     });
   }, [sortedTargets, searchQuery, statusFilter]);
+
+  const isFiltered = Boolean(searchQuery.trim()) || statusFilter !== "all";
+
+  const filteredWitnesses = useMemo(() => {
+    if (!report) return [];
+    if (!isFiltered) return report.witnesses;
+    if (statusFilter === "collision_free") return [];
+    const query = searchQuery.trim().toLowerCase();
+    const matchingTargetIds = new Set(filteredRows.map(row => row.id));
+    return report.witnesses.filter(witness => {
+      if (witness.target_ids.some(id => matchingTargetIds.has(id))) return true;
+      if (witness.ids_truncated && filteredRows.some(row => witness.target_ids.some(id => row.colliding_partner_ids.includes(id)))) return true;
+      if (query && witness.observation.toLowerCase().includes(query)) {
+        if (statusFilter === "all") return true;
+        return witness.target_ids.some(id => {
+          const target = targetById.get(id);
+          return target ? matchesStatusFilter(target, statusFilter) : false;
+        });
+      }
+      return false;
+    });
+  }, [report, isFiltered, statusFilter, searchQuery, filteredRows, targetById]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages - 1);
@@ -297,6 +349,13 @@ export function LibraryExplorer() {
     }, TABLE_STATUS_DEBOUNCE_MS);
     return clearTableStatusTimer;
   }, [report, filteredRows.length, currentPage, totalPages, searchQuery, statusFilter]);
+
+  function focusPartner(partnerId: string) {
+    tableStatusModeRef.current = "immediate";
+    setSearchQuery(partnerId);
+    setStatusFilter("all");
+    setPage(0);
+  }
 
   function downloadFilteredTsv() {
     if (!filteredRows.length) return;
@@ -364,23 +423,23 @@ export function LibraryExplorer() {
       <div className={styles.actions}><button type="button" className={styles.secondary} onClick={downloadJson}>Save complete JSON report</button><button type="button" className={styles.secondary} onClick={downloadFilteredTsv} disabled={filteredRows.length === 0}>Export filtered TSV</button></div><p className={styles.caption}>The reports include your target IDs and sequences. Review them before sharing. No sequences are sent to DotMatch by this tool.</p>
       <div className={styles.toolbar}>
         <label className={styles.fieldSearch}>Search targets
-          <input ref={searchInputRef} type="search" className={styles.textInput} value={searchQuery} onChange={event => { tableStatusModeRef.current = "debounced"; setSearchQuery(event.target.value); setPage(0); }} placeholder={hasGenes ? "Target ID, gene, or sequence" : "Target ID or sequence"} autoComplete="off" spellCheck={false} />
+          <input ref={searchInputRef} type="search" className={styles.textInput} value={searchQuery} onChange={event => { tableStatusModeRef.current = "debounced"; setSearchQuery(event.target.value); setPage(0); }} placeholder={hasGenes ? "Target ID, partner ID, gene, or sequence" : "Target ID, partner ID, or sequence"} autoComplete="off" spellCheck={false} />
         </label>
         <label className={styles.fieldFilter}>Ambiguity filter
           <select className={styles.selectInput} value={statusFilter} onChange={event => { tableStatusModeRef.current = "immediate"; setStatusFilter(event.target.value as StatusFilter); setPage(0); }}>
-            <option value="all">All targets ({report.target_count.toLocaleString()})</option>
-            <option value="k0">Ambiguous at k=0</option>
-            <option value="k1">Ambiguous at k=1</option>
-            <option value="substitutions">Ambiguous substitutions</option>
-            <option value="collision_free">Collision-free</option>
+            <option value="all">All targets ({categoryCounts.all.toLocaleString()})</option>
+            <option value="k0">Ambiguous at k=0 ({categoryCounts.k0.toLocaleString()})</option>
+            <option value="k1">Ambiguous at k=1 ({categoryCounts.k1.toLocaleString()})</option>
+            <option value="substitutions">Ambiguous substitutions ({categoryCounts.substitutions.toLocaleString()})</option>
+            <option value="collision_free">Collision-free ({categoryCounts.collisionFree.toLocaleString()})</option>
           </select>
         </label>
         <button type="button" className={styles.secondary} onClick={resetFilters} disabled={!searchQuery && statusFilter === "all"}>Reset filters</button>
       </div>
       <p className={styles.srOnly} role="status" aria-live="polite" aria-atomic="true">{tableStatus}</p>
-      <div ref={tableRegionRef} className={styles.scroll} tabIndex={0} role="region" aria-label="Per-target collision audit"><table className={styles.table}><caption>{filteredRows.length === 0 ? `0 matching targets of ${report.target_count.toLocaleString()} checked targets` : `Showing ${(pageStart + 1).toLocaleString()}–${Math.min(pageStart + PAGE_SIZE, filteredRows.length).toLocaleString()} of ${filteredRows.length.toLocaleString()} matching targets (${report.target_count.toLocaleString()} total), ordered by ambiguity`}</caption><thead><tr><th scope="col">Target</th>{hasGenes && <th scope="col">Gene</th>}<th scope="col">Sequence</th><th scope="col">Exact read ambiguous at k=0</th><th scope="col">Exact read ambiguous at k=1</th><th scope="col">Ambiguous single substitutions</th></tr></thead><tbody>{pageRows.length === 0 ? <tr><td colSpan={hasGenes ? 6 : 5} className={styles.emptyRow}>No targets match the current search and filter. Choose All targets or reset filters.</td></tr> : pageRows.map(row => <tr key={row.id}><th scope="row">{row.id}</th>{hasGenes && <td>{row.gene || "—"}</td>}<td><code>{row.sequence}</code></td><td>{row.exact_ambiguous_k0 ? "Yes" : "No"}</td><td>{row.exact_ambiguous_k1 ? "Yes" : "No"}</td><td>{row.ambiguous_single_substitutions} of {row.possible_single_substitutions}</td></tr>)}</tbody></table></div>
+      <div ref={tableRegionRef} className={styles.scroll} tabIndex={0} role="region" aria-label="Per-target collision audit"><table className={styles.table}><caption>{filteredRows.length === 0 ? `0 matching targets of ${report.target_count.toLocaleString()} checked targets` : `Showing ${(pageStart + 1).toLocaleString()}–${Math.min(pageStart + PAGE_SIZE, filteredRows.length).toLocaleString()} of ${filteredRows.length.toLocaleString()} matching targets (${report.target_count.toLocaleString()} total), ordered by ambiguity`}</caption><thead><tr><th scope="col">Target</th>{hasGenes && <th scope="col">Gene</th>}<th scope="col">Sequence</th><th scope="col">Exact read ambiguous at k=0</th><th scope="col">Exact read ambiguous at k=1</th><th scope="col">Ambiguous single substitutions</th><th scope="col">Colliding partners</th></tr></thead><tbody>{pageRows.length === 0 ? <tr><td colSpan={hasGenes ? 7 : 6} className={styles.emptyRow}>No targets match the current search and filter. Choose All targets or reset filters.</td></tr> : pageRows.map(row => <tr key={row.id}><th scope="row">{row.id}</th>{hasGenes && <td>{row.gene || "—"}</td>}<td><code>{row.sequence}</code></td><td>{row.exact_ambiguous_k0 ? "Yes" : "No"}</td><td>{row.exact_ambiguous_k1 ? "Yes" : "No"}</td><td>{row.ambiguous_single_substitutions} of {row.possible_single_substitutions}</td><td>{row.colliding_partner_count === 0 ? "—" : <div className={styles.partnerList}>{row.colliding_partner_ids.map(partnerId => { const partner = targetById.get(partnerId); const dist = partner ? hammingDistance(row.sequence, partner.sequence) : row.min_collision_distance; const badgeClass = dist === 0 ? styles.distanceZero : dist === 1 ? styles.distanceOne : styles.distanceTwo; return <button key={partnerId} type="button" className={styles.partnerChip} onClick={() => focusPartner(partnerId)} title={`Filter table to ${partnerId} and its colliding partners`}><span>{partnerId}</span>{dist !== null && <span className={`${styles.distanceBadge} ${badgeClass}`}>d={dist}</span>}</button>; })}{row.partners_truncated && <span className={styles.partnerOverflow}>+{(row.colliding_partner_count - row.colliding_partner_ids.length).toLocaleString()} more ({row.colliding_partner_count.toLocaleString()} total)</span>}</div>}</td></tr>)}</tbody></table></div>
       {filteredRows.length > 0 && <div className={styles.pagination}><p className={styles.pageInfo}>Page {currentPage + 1} of {totalPages} · {filteredRows.length.toLocaleString()} matching {filteredRows.length === 1 ? "target" : "targets"}</p><div className={styles.pageButtons}><button ref={prevPageButtonRef} type="button" className={styles.secondary} onClick={goToPreviousPage} disabled={currentPage === 0}>Previous</button><button ref={nextPageButtonRef} type="button" className={styles.secondary} onClick={goToNextPage} disabled={currentPage + 1 >= totalPages}>Next</button></div></div>}
-      {report.witnesses.length > 0 && <details className={styles.detail}><summary>Inspect ambiguous observation examples</summary><p>Each sequence below fits multiple target IDs under the stated radius rule. Up to 12 observation examples and 8 IDs per example are displayed; totals and per-target results are calculated over the complete input.</p><div className={styles.scroll} tabIndex={0} role="region" aria-label="Ambiguous observations"><table className={styles.table}><thead><tr><th scope="col">Observed sequence</th><th scope="col">Candidate targets</th><th scope="col">Target IDs</th></tr></thead><tbody>{report.witnesses.map(witness => <tr key={witness.observation}><td><code>{witness.observation}</code></td><td>{witness.candidate_count}</td><td>{witness.target_ids.join(", ")}{witness.ids_truncated ? " …" : ""}</td></tr>)}</tbody></table></div>{report.witnesses_truncated && <p>Examples are truncated; the aggregate audit is not.</p>}</details>}
+      {report.witnesses.length > 0 && <details className={styles.detail}><summary>{isFiltered ? `Inspect ambiguous observation examples (${filteredWitnesses.length} of ${report.witnesses.length} matching current filter)` : `Inspect ambiguous observation examples (${report.witnesses.length})`}</summary><p>Each sequence below fits multiple target IDs under the stated radius rule. Up to 12 diversified observation examples (covering distinct colliding target sets before filling remaining slots) and 8 IDs per example are displayed; totals and per-target results are calculated over the complete input.</p><div className={styles.scroll} tabIndex={0} role="region" aria-label="Ambiguous observations"><table className={styles.table}><thead><tr><th scope="col">Observed sequence</th><th scope="col">Candidate targets</th><th scope="col">Target IDs</th></tr></thead><tbody>{filteredWitnesses.length === 0 ? <tr><td colSpan={3} className={styles.emptyRow}>No witness examples match the current search and filter.</td></tr> : filteredWitnesses.map(witness => <tr key={witness.observation}><td><code>{witness.observation}</code></td><td>{witness.candidate_count}</td><td>{witness.target_ids.join(", ")}{witness.ids_truncated ? " …" : ""}</td></tr>)}</tbody></table></div>{report.witnesses_truncated && <p>Examples are truncated; the aggregate audit is not.</p>}</details>}
     </div>}
   </section>;
 }

@@ -57,20 +57,22 @@ def _write_minimal_repo(root: Path) -> None:
         ".github/workflows/ci.yml": "name: ci\npermissions:\n  contents: read\n",
         ".github/workflows/codeql.yml": (
             "name: codeql\npermissions:\n  contents: read\njobs:\n  analyze:\n"
+            "    timeout-minutes: 45\n"
             "    permissions:\n      actions: read\n      contents: read\n"
             "      packages: read\n      security-events: write\n"
         ),
         ".github/workflows/pages.yml": (
             "name: pages\npermissions:\n  contents: read\njobs:\n"
-            "  build:\n    steps:\n"
+            "  build:\n    timeout-minutes: 20\n    steps:\n"
             "      - uses: actions/configure-pages@v6\n"
             "      - uses: actions/upload-pages-artifact@v5\n"
-            "  deploy:\n    permissions:\n      pages: write\n      id-token: write\n"
+            "  deploy:\n    timeout-minutes: 15\n    permissions:\n      pages: write\n      id-token: write\n"
             "    steps:\n"
             "      - uses: actions/deploy-pages@v5\n"
         ),
         ".github/workflows/release.yml": (
             "name: release\npermissions:\n  contents: read\njobs:\n  github-release:\n"
+            "    timeout-minutes: 15\n"
             "    permissions:\n      contents: write\n"
             "    steps:\n      - name: Generate checksums\n        run: |\n"
             "          cd dist\n          sha256sum *.whl *.tar.gz > SHA256SUMS.txt\n"
@@ -538,7 +540,8 @@ def test_repository_ready_rejects_single_job_workflow_top_level_write_permission
     checker = _load_checker()
     _write_minimal_repo(tmp_path)
     (tmp_path / ".github" / "workflows" / "release-notes.yml").write_text(
-        "name: release-notes\npermissions:\n  contents: write\njobs:\n  notes:\n    runs-on: ubuntu-latest\n",
+        "name: release-notes\npermissions:\n  contents: write\njobs:\n  notes:\n"
+        "    runs-on: ubuntu-latest\n    timeout-minutes: 20\n",
         encoding="utf-8",
     )
 
@@ -572,10 +575,152 @@ def test_repository_ready_allows_job_scoped_write_permissions(tmp_path):
     _write_minimal_repo(tmp_path)
     (tmp_path / ".github" / "workflows" / "release-notes.yml").write_text(
         "name: release-notes\npermissions:\n  contents: read\njobs:\n  notes:\n"
-        "    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n",
+        "    runs-on: ubuntu-latest\n    timeout-minutes: 20\n"
+        "    permissions:\n      contents: write\n",
         encoding="utf-8",
     )
 
     result = checker.audit(tmp_path)
 
     assert result.failures == []
+
+
+def test_repository_ready_rejects_pr_workflow_missing_concurrency(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+        "name: ci\non:\n  push:\n  pull_request:\npermissions:\n  contents: read\n"
+        "jobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any(
+        ".github/workflows/ci.yml" in failure and "concurrency" in failure
+        for failure in result.failures
+    )
+
+
+def test_repository_ready_rejects_misconfigured_pr_concurrency_cancel(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    for cancel_value in ("true", "false"):
+        (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+            "name: ci\non:\n  push:\n    branches: [main]\n  pull_request:\n"
+            "permissions:\n  contents: read\n"
+            f"concurrency:\n  group: ci-${{{{ github.ref }}}}\n  cancel-in-progress: {cancel_value}\n"
+            "jobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n",
+            encoding="utf-8",
+        )
+
+        result = checker.audit(tmp_path)
+
+        assert any(
+            ".github/workflows/ci.yml" in failure and "cancel-in-progress" in failure
+            for failure in result.failures
+        )
+
+
+def test_repository_ready_rejects_workflow_job_missing_timeout(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+        "name: ci\non:\n  push:\n  pull_request:\n"
+        "permissions:\n  contents: read\n"
+        "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+        "jobs:\n  test:\n    runs-on: ubuntu-latest\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any(
+        ".github/workflows/ci.yml" in failure and "timeout-minutes" in failure
+        for failure in result.failures
+    )
+
+
+def test_repository_ready_rejects_pr_workflow_missing_pip_or_micromamba_cache(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+        "name: ci\non:\n  push:\n  pull_request:\n"
+        "permissions:\n  contents: read\n"
+        "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+        "jobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
+        "    steps:\n"
+        "      - uses: actions/setup-python@v7\n"
+        "        with:\n"
+        "          python-version: '3.11'\n"
+        "      - uses: mamba-org/setup-micromamba@v3\n"
+        "        with:\n"
+        "          environment-name: test-env\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any("cache: pip" in failure for failure in result.failures)
+    assert any("cache-dependency-path" in failure for failure in result.failures)
+    assert any("cache-environment: true" in failure for failure in result.failures)
+
+
+def test_repository_ready_rejects_nonexistent_cache_dependency_path(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+        "name: ci\non:\n  push:\n  pull_request:\n"
+        "permissions:\n  contents: read\n"
+        "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+        "jobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
+        "    steps:\n"
+        "      - uses: actions/setup-python@v7\n"
+        "        with:\n"
+        "          python-version: '3.11'\n"
+        "          cache: pip\n"
+        "          cache-dependency-path: does/not/exist.txt\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+
+    assert any(
+        "cache-dependency-path target does not exist: does/not/exist.txt" in failure
+        for failure in result.failures
+    )
+
+
+def test_repository_ready_accepts_compliant_pr_workflow_and_repo_root(tmp_path):
+    checker = _load_checker()
+    _write_minimal_repo(tmp_path)
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+        "name: ci\non:\n  push:\n  pull_request:\n"
+        "permissions:\n  contents: read\n"
+        "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+        "jobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
+        "    steps:\n"
+        "      - uses: actions/setup-python@v7\n"
+        "        with:\n"
+        "          python-version: '3.11'\n"
+        "          cache: pip\n"
+        "          cache-dependency-path: |\n"
+        "            pyproject.toml\n"
+        "            .github/workflows/ci.yml\n"
+        "      - uses: mamba-org/setup-micromamba@v3\n"
+        "        with:\n"
+        "          environment-name: test-env\n"
+        "          cache-environment: true\n",
+        encoding="utf-8",
+    )
+
+    result = checker.audit(tmp_path)
+    assert result.failures == []
+
+    root_result = checker.audit(ROOT)
+    assert root_result.failures == []
+
