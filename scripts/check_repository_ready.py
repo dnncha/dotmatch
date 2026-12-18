@@ -416,6 +416,445 @@ def check_workflow_permissions(root: Path, result: AuditResult) -> None:
         result.passed.append("workflow token permissions are explicitly scoped")
 
 
+def _strip_yaml_comment(raw_line: str) -> str:
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(raw_line):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or raw_line[idx - 1].isspace():
+                return raw_line[:idx]
+    return raw_line
+
+
+def _unquote_yaml_scalar(value: str) -> str:
+    cleaned = value.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+        return cleaned[1:-1]
+    return cleaned
+
+
+def _line_indent(raw_line: str) -> int:
+    return len(raw_line) - len(raw_line.lstrip(" "))
+
+
+def _is_block_scalar_header(value: str) -> bool:
+    return bool(re.fullmatch(r"[|>][+-]?\d*", value.strip()))
+
+
+def _top_level_block(workflow: str, key: str) -> Optional[tuple[str, list[str]]]:
+    lines = workflow.splitlines()
+    pattern = re.compile(rf"^{re.escape(key)}\s*:(.*)$")
+    for idx, raw_line in enumerate(lines):
+        match = pattern.match(raw_line)
+        if not match:
+            continue
+        inline = _strip_yaml_comment(match.group(1)).strip()
+        block: list[str] = []
+        for sub_line in lines[idx + 1 :]:
+            if sub_line.strip() and not sub_line.lstrip().startswith("#") and not sub_line[0].isspace():
+                break
+            block.append(sub_line)
+        return inline, block
+    return None
+
+
+def _workflow_trigger_events(workflow: str) -> set[str]:
+    block = _top_level_block(workflow, "on")
+    if block is None:
+        return set()
+    inline, lines = block
+    if inline:
+        if inline.startswith("[") and inline.endswith("]"):
+            return {
+                _unquote_yaml_scalar(item)
+                for item in inline[1:-1].split(",")
+                if _unquote_yaml_scalar(item)
+            }
+        return {_unquote_yaml_scalar(inline)}
+
+    events: set[str] = set()
+    event_indent: Optional[int] = None
+    for raw_line in lines:
+        cleaned = _strip_yaml_comment(raw_line)
+        if not cleaned.strip():
+            continue
+        indent = _line_indent(cleaned)
+        if event_indent is None:
+            event_indent = indent
+        if indent == event_indent:
+            match = re.match(r"^\s*([A-Za-z0-9_-]+)\s*:", cleaned)
+            if match:
+                events.add(match.group(1))
+    return events
+
+
+def _top_level_concurrency(workflow: str) -> Optional[dict[str, str]]:
+    block = _top_level_block(workflow, "concurrency")
+    if block is None:
+        return None
+    inline, lines = block
+    if inline:
+        return {"group": _unquote_yaml_scalar(inline)}
+
+    parsed: dict[str, str] = {}
+    field_indent: Optional[int] = None
+    for raw_line in lines:
+        cleaned = _strip_yaml_comment(raw_line)
+        if not cleaned.strip():
+            continue
+        indent = _line_indent(cleaned)
+        if field_indent is None:
+            field_indent = indent
+        if indent == field_indent:
+            match = re.match(r"^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$", cleaned)
+            if match:
+                parsed[match.group(1)] = _unquote_yaml_scalar(match.group(2))
+    return parsed
+
+
+def _parse_job_steps(step_lines: list[str]) -> tuple[list[dict[str, object]], bool]:
+    steps: list[dict[str, object]] = []
+    runs_pip = False
+    step_indent: Optional[int] = None
+    current_chunks: list[list[str]] = []
+
+    idx = 0
+    while idx < len(step_lines):
+        raw_line = step_lines[idx]
+        cleaned = _strip_yaml_comment(raw_line)
+        if not cleaned.strip():
+            if current_chunks:
+                current_chunks[-1].append(raw_line)
+            idx += 1
+            continue
+        indent = _line_indent(cleaned)
+        if step_indent is None:
+            if cleaned.lstrip().startswith("- "):
+                step_indent = indent
+            else:
+                idx += 1
+                continue
+        if indent == step_indent and cleaned.lstrip().startswith("- "):
+            current_chunks.append([raw_line])
+        elif current_chunks:
+            current_chunks[-1].append(raw_line)
+        idx += 1
+
+    for chunk in current_chunks:
+        uses_val: Optional[str] = None
+        with_map: dict[str, object] = {}
+        first_line = chunk[0]
+        item_indent = _line_indent(first_line)
+        body_indent = item_indent + 2
+
+        normalized: list[tuple[int, str]] = []
+        first_after_dash = first_line[item_indent + 2 :]
+        normalized.append((body_indent, " " * body_indent + first_after_dash))
+        for line in chunk[1:]:
+            normalized.append((_line_indent(line), line))
+
+        i = 0
+        while i < len(normalized):
+            indent, raw = normalized[i]
+            cleaned = _strip_yaml_comment(raw)
+            if not cleaned.strip():
+                i += 1
+                continue
+            if indent == body_indent:
+                match = re.match(r"^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$", cleaned)
+                if match:
+                    key = match.group(1)
+                    val = match.group(2).strip()
+                    if key == "uses":
+                        uses_val = _unquote_yaml_scalar(val)
+                        i += 1
+                        continue
+                    if key == "run":
+                        if _is_block_scalar_header(val):
+                            i += 1
+                            while i < len(normalized):
+                                sub_indent, sub_raw = normalized[i]
+                                if sub_raw.strip() and sub_indent <= body_indent:
+                                    break
+                                if "pip install" in sub_raw or "pip wheel" in sub_raw:
+                                    runs_pip = True
+                                i += 1
+                            continue
+                        if "pip install" in val or "pip wheel" in val:
+                            runs_pip = True
+                        i += 1
+                        continue
+                    if key == "with" and not val:
+                        i += 1
+                        with_indent: Optional[int] = None
+                        while i < len(normalized):
+                            sub_indent, sub_raw = normalized[i]
+                            sub_cleaned = _strip_yaml_comment(sub_raw)
+                            if not sub_cleaned.strip():
+                                i += 1
+                                continue
+                            if sub_indent <= body_indent:
+                                break
+                            if with_indent is None:
+                                with_indent = sub_indent
+                            if sub_indent == with_indent:
+                                sub_match = re.match(r"^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$", sub_cleaned)
+                                if sub_match:
+                                    w_key = sub_match.group(1)
+                                    w_val = sub_match.group(2).strip()
+                                    if _is_block_scalar_header(w_val):
+                                        scalar_lines: list[str] = []
+                                        i += 1
+                                        while i < len(normalized):
+                                            sc_indent, sc_raw = normalized[i]
+                                            if sc_raw.strip() and sc_indent <= with_indent:
+                                                break
+                                            if sc_raw.strip():
+                                                scalar_lines.append(sc_raw.strip())
+                                            i += 1
+                                        with_map[w_key] = scalar_lines
+                                        continue
+                                    with_map[w_key] = _unquote_yaml_scalar(w_val)
+                            i += 1
+                        continue
+                    if _is_block_scalar_header(val):
+                        i += 1
+                        while i < len(normalized):
+                            sub_indent, sub_raw = normalized[i]
+                            if sub_raw.strip() and sub_indent <= body_indent:
+                                break
+                            i += 1
+                        continue
+            i += 1
+
+        steps.append({"uses": uses_val, "with": with_map})
+
+    return steps, runs_pip
+
+
+def _workflow_jobs(workflow: str) -> list[dict[str, object]]:
+    block = _top_level_block(workflow, "jobs")
+    if block is None:
+        return []
+    _, lines = block
+
+    job_indent: Optional[int] = None
+    raw_jobs: list[tuple[str, list[str]]] = []
+    for raw_line in lines:
+        cleaned = _strip_yaml_comment(raw_line)
+        if not cleaned.strip():
+            if raw_jobs:
+                raw_jobs[-1][1].append(raw_line)
+            continue
+        indent = _line_indent(cleaned)
+        if job_indent is None:
+            job_indent = indent
+        if indent == job_indent:
+            match = re.match(r"^\s*([A-Za-z0-9_-]+)\s*:", cleaned)
+            if match:
+                raw_jobs.append((match.group(1), []))
+                continue
+        if raw_jobs:
+            raw_jobs[-1][1].append(raw_line)
+
+    parsed_jobs: list[dict[str, object]] = []
+    for job_name, job_lines in raw_jobs:
+        prop_indent: Optional[int] = None
+        timeout_val: Optional[str] = None
+        if_expr: Optional[str] = None
+        step_lines: list[str] = []
+
+        idx = 0
+        while idx < len(job_lines):
+            raw_line = job_lines[idx]
+            cleaned = _strip_yaml_comment(raw_line)
+            if not cleaned.strip():
+                idx += 1
+                continue
+            indent = _line_indent(cleaned)
+            if prop_indent is None:
+                prop_indent = indent
+            if indent == prop_indent:
+                match = re.match(r"^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$", cleaned)
+                if match:
+                    key = match.group(1)
+                    val = match.group(2).strip()
+                    if key == "timeout-minutes":
+                        timeout_val = _unquote_yaml_scalar(val)
+                        idx += 1
+                        continue
+                    if key == "if":
+                        if_expr = _unquote_yaml_scalar(val)
+                        idx += 1
+                        continue
+                    if key == "steps":
+                        idx += 1
+                        while idx < len(job_lines):
+                            s_raw = job_lines[idx]
+                            s_cleaned = _strip_yaml_comment(s_raw)
+                            if s_cleaned.strip() and _line_indent(s_cleaned) <= prop_indent:
+                                break
+                            step_lines.append(s_raw)
+                            idx += 1
+                        continue
+                    if _is_block_scalar_header(val):
+                        idx += 1
+                        while idx < len(job_lines):
+                            sc_raw = job_lines[idx]
+                            if sc_raw.strip() and _line_indent(sc_raw) <= prop_indent:
+                                break
+                            idx += 1
+                        continue
+            idx += 1
+
+        steps, runs_pip = _parse_job_steps(step_lines)
+        parsed_jobs.append(
+            {
+                "name": job_name,
+                "timeout_minutes": timeout_val,
+                "if_expr": if_expr,
+                "steps": steps,
+                "runs_pip": runs_pip,
+            }
+        )
+    return parsed_jobs
+
+
+def _is_pr_only_cancel_expr(value: str) -> bool:
+    return bool(
+        re.fullmatch(
+            r"\$\{\{\s*github\.event_name\s*==\s*['\"]pull_request['\"]\s*\}\}",
+            value.strip(),
+        )
+    )
+
+
+def _job_excluded_from_pr(if_expr: Optional[str]) -> bool:
+    if not if_expr:
+        return False
+    compact = re.sub(r"\s+", " ", if_expr)
+    if re.search(r"github\.event_name\s*!=\s*['\"]pull_request['\"]", compact):
+        return True
+    if "pull_request" not in compact and re.search(
+        r"github\.event_name\s*==\s*['\"](push|workflow_dispatch|schedule)['\"]",
+        compact,
+    ):
+        return True
+    return False
+
+
+def _cache_dependency_paths(raw_value: object) -> list[str]:
+    if isinstance(raw_value, list):
+        return [_unquote_yaml_scalar(str(item)) for item in raw_value if str(item).strip()]
+    if isinstance(raw_value, str):
+        return [item.strip() for item in raw_value.splitlines() if item.strip()]
+    return []
+
+
+def check_workflow_hygiene(root: Path, result: AuditResult) -> None:
+    failures_before = len(result.failures)
+    workflows_dir = root / ".github" / "workflows"
+    if not workflows_dir.is_dir():
+        return
+
+    for path in sorted(workflows_dir.glob("*.yml")):
+        relative = rel(path, root)
+        try:
+            workflow = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            result.failures.append(f"{relative} could not be read: {exc}")
+            continue
+
+        events = _workflow_trigger_events(workflow)
+        is_pr_workflow = "pull_request" in events
+        has_non_pr_trigger = bool(events - {"pull_request"})
+
+        if is_pr_workflow:
+            concurrency = _top_level_concurrency(workflow)
+            if not concurrency or not concurrency.get("group"):
+                result.failures.append(
+                    f"{relative} triggers on pull_request and must declare top-level concurrency with a group"
+                )
+            else:
+                cancel_val = concurrency.get("cancel-in-progress", "")
+                if has_non_pr_trigger:
+                    if not _is_pr_only_cancel_expr(cancel_val):
+                        result.failures.append(
+                            f"{relative} must set concurrency.cancel-in-progress to "
+                            "${{ github.event_name == 'pull_request' }} so PRs cancel without cancelling non-PR runs"
+                        )
+                elif cancel_val.lower() != "true" and not _is_pr_only_cancel_expr(cancel_val):
+                    result.failures.append(
+                        f"{relative} must enable concurrency.cancel-in-progress for pull_request runs"
+                    )
+
+        for job in _workflow_jobs(workflow):
+            job_name = str(job["name"])
+            timeout_val = job["timeout_minutes"]
+            if not timeout_val:
+                result.failures.append(f"{relative} job '{job_name}' must declare an explicit timeout-minutes")
+            else:
+                timeout_str = str(timeout_val)
+                if not timeout_str.startswith("${{") and not re.fullmatch(r"[1-9]\d*", timeout_str):
+                    result.failures.append(
+                        f"{relative} job '{job_name}' must set timeout-minutes to a positive integer (got {timeout_str!r})"
+                    )
+
+            if not is_pr_workflow:
+                continue
+
+            if_expr = job["if_expr"]
+            runs_on_pr = not _job_excluded_from_pr(if_expr if isinstance(if_expr, str) else None)
+            runs_pip = bool(job["runs_pip"])
+            steps = job["steps"]
+            if not isinstance(steps, list):
+                continue
+
+            for step in steps:
+                if not isinstance(step, dict):
+                    continue
+                uses = step.get("uses")
+                with_map = step.get("with")
+                if not isinstance(uses, str) or not isinstance(with_map, dict):
+                    continue
+
+                if uses.startswith("actions/setup-python@") and (runs_on_pr or runs_pip):
+                    cache_val = str(with_map.get("cache", "")).strip().lower()
+                    if cache_val != "pip":
+                        result.failures.append(
+                            f"{relative} job '{job_name}' actions/setup-python step must enable cache: pip"
+                        )
+                    dep_paths = _cache_dependency_paths(with_map.get("cache-dependency-path"))
+                    if not dep_paths:
+                        result.failures.append(
+                            f"{relative} job '{job_name}' actions/setup-python step must set cache-dependency-path"
+                        )
+                    else:
+                        for dep in dep_paths:
+                            if any(ch in dep for ch in "*?["):
+                                exists = any(root.glob(dep))
+                            else:
+                                exists = (root / dep).is_file()
+                            if not exists:
+                                result.failures.append(
+                                    f"{relative} job '{job_name}' cache-dependency-path target does not exist: {dep}"
+                                )
+
+                if uses.startswith("mamba-org/setup-micromamba@") and runs_on_pr:
+                    cache_env = str(with_map.get("cache-environment", "")).strip().lower()
+                    if cache_env != "true":
+                        result.failures.append(
+                            f"{relative} job '{job_name}' mamba-org/setup-micromamba step must enable cache-environment: true"
+                        )
+
+    if len(result.failures) == failures_before:
+        result.passed.append("workflow concurrency, timeouts, and dependency caching configured")
+
+
 def _require_text(path: Path, needles: list[str], result: AuditResult) -> None:
     rel_path = path.relative_to(path.parents[1]).as_posix() if path.parent.name == "docs" else path.name
     try:
@@ -595,6 +1034,7 @@ def audit(root: Path) -> AuditResult:
     check_pages_workflow(root, result)
     check_release_workflow(root, result)
     check_workflow_permissions(root, result)
+    check_workflow_hygiene(root, result)
     check_open_core_governance(root, result)
     check_repository_tree(root, result)
     check_no_local_absolute_paths(root, result)
