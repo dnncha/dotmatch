@@ -1246,3 +1246,72 @@ def test_ambiguity_flags_cover_non_acgt_neighbours_and_every_k2_pair():
     assert _target_ambiguity_flags(targets("ACGTACGT", "ACGTACGN"), 1) == [1, 1]
     assert _target_ambiguity_flags(targets("AAAAAAAA", "AAAAAACC", "CCAAAAAA"), 2) == [1, 1, 1]
     assert list(_near_target_pairs(targets("ACGN", "ACGR"), 1)) == [(0, 1, 1)]
+
+
+def test_crispr_qc_and_barcode_html_reports_use_shared_shell_and_scroll(tmp_path):
+    from dotmatch._html_report import STATIC_REPORT_CSP
+    from dotmatch.cli import _write_barcode_autopsy_reports, _write_crispr_qc_html
+
+    qc_html_path = tmp_path / "crispr_qc.html"
+    _write_crispr_qc_html(
+        {
+            "status": "warning",
+            "interpretation": "One sample has low coverage.",
+            "samples": {
+                "sample_1": {
+                    "qc_status": "warning",
+                    "assignment_rate": 0.91,
+                    "coverage_fraction": 0.72,
+                    "zero_count_fraction": 0.28,
+                    "gini_index": 0.41,
+                    "top_1pct_fraction": 0.08,
+                }
+            },
+            "library": {"guide_count": 100},
+            "warnings": [{"code": "low_coverage", "message": "Coverage below threshold."}],
+        },
+        qc_html_path,
+    )
+    qc_html = qc_html_path.read_text(encoding="utf-8")
+    assert '<html lang="en">' in qc_html
+    assert '<meta name="viewport" content="width=device-width,initial-scale=1">' in qc_html
+    assert f'<meta http-equiv="Content-Security-Policy" content="{STATIC_REPORT_CSP}">' in qc_html
+    assert '<div class="scroll"' in qc_html
+    assert '<span class="pill warn">warning</span>' in qc_html
+
+    barcode_dir = tmp_path / "barcode_report"
+    barcode_dir.mkdir()
+    (barcode_dir / "summary.json").write_text(
+        json.dumps(
+            {
+                "total_reads": 100,
+                "assigned_unique": 95,
+                "assigned_exact": 90,
+                "assigned_corrected": 5,
+                "ambiguous": 1,
+                "unmatched": 4,
+                "invalid": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    _write_barcode_autopsy_reports(
+        barcode_dir,
+        {
+            "inference": {
+                "status": "ready",
+                "recommended_start": 0,
+                "recommended_length": 8,
+                "assignment_rate": 0.95,
+                "warnings": [],
+            },
+            "commands": [{"argv": ["dotmatch", "demux", "--k", "0"]}],
+            "artifacts": ["report.html"],
+        },
+    )
+    barcode_html = (barcode_dir / "report.html").read_text(encoding="utf-8")
+    assert '<html lang="en">' in barcode_html
+    assert '<meta name="viewport" content="width=device-width,initial-scale=1">' in barcode_html
+    assert f'<meta http-equiv="Content-Security-Policy" content="{STATIC_REPORT_CSP}">' in barcode_html
+    assert "Barcode Troubleshooting Report" in barcode_html
+
