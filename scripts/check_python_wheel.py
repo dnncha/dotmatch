@@ -40,8 +40,7 @@ def run_text(cmd: list[str], *, cwd: Path | None = None, env: dict[str, str] | N
         env=env,
         check=True,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     return result.stdout.strip()
 
@@ -58,8 +57,7 @@ def run_expect_exit(
         cwd=cwd,
         env=env,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
     if result.returncode != expected_returncode:
         raise SystemExit(
@@ -921,8 +919,7 @@ def check_macos_architecture(wheel: Path, native_member: str) -> None:
             ["file", str(native_path)],
             check=True,
             text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
         )
         description = result.stdout
         if "universal2" in wheel.name and ("arm64" not in description or "x86_64" not in description):

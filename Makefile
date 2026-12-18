@@ -122,6 +122,7 @@ test: build/test_qdalign build/test_qdalign_threshold_alloc
 
 cli-test: dotmatch
 	sh tests/test_cli_fastq.sh
+	DOTMATCH_BIN="$(CURDIR)/dotmatch" python3 tests/test_audit_equivalence.py
 	PYTHONPATH=python DOTMATCH_BIN="$(CURDIR)/dotmatch" python3 tests/test_native_fastq_validation.py
 	DOTMATCH_BIN="$(CURDIR)/dotmatch" python3 tests/test_guide_counter_compatibility.py
 	python3 tests/test_mageck_count_equivalence.py
@@ -494,7 +495,7 @@ typecheck: | dev-env
 
 lint: | dev-env
 	$(TYPE_PYTHON) -m ruff check $(TYPED_PYTHON_SOURCES)
-	$(TYPE_PYTHON) -m ruff check --select F python scripts tests tools examples
+	$(TYPE_PYTHON) -m ruff check --select F,UP022 python scripts tests tools examples
 
 examples-test: shared | dev-env
 	DOTMATCH_LIB=$(CURDIR)/libdotmatch.$(SHARED_EXT) PYTHONPATH=$(CURDIR)/python $(TYPE_PYTHON) -m pytest python/tests/test_examples_typed.py python/tests/test_doctests.py

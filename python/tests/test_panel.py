@@ -18,8 +18,7 @@ def _run_cli(args: list[str]) -> subprocess.CompletedProcess[str]:
         env=LEGACY_ENV,
         check=False,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
 

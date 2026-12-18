@@ -7090,21 +7090,149 @@ static void uf_union(size_t *parent, size_t a, size_t b) {
     else parent[ra] = rb;
 }
 
-static int string_list_contains(const string_list *list, const char *s) {
-    for (size_t i = 0; i < list->count; ++i) {
-        if (strcmp(list->items[i], s) == 0) return 1;
+static uint64_t audit_mix64(uint64_t x) {
+    x ^= x >> 30;
+    x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27;
+    x *= 0x94d049bb133111ebULL;
+    x ^= x >> 31;
+    return x;
+}
+
+static uint64_t audit_hash_bytes(const char *data, size_t len) {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < len; ++i) {
+        h ^= (unsigned char)data[i];
+        h *= 1099511628211ULL;
     }
+    return audit_mix64(h ^ (uint64_t)len);
+}
+
+static uint64_t audit_seed_hash(size_t target_len, size_t chunk_id, const char *chunk, size_t chunk_len) {
+    uint64_t h = 14695981039346656037ULL;
+    h ^= (uint64_t)target_len;
+    h *= 1099511628211ULL;
+    h ^= (uint64_t)chunk_id;
+    h *= 1099511628211ULL;
+    for (size_t i = 0; i < chunk_len; ++i) {
+        h ^= (unsigned char)chunk[i];
+        h *= 1099511628211ULL;
+    }
+    return audit_mix64(h);
+}
+
+static size_t audit_next_pow2_size(size_t need) {
+    size_t cap = 64;
+    if (need == 0) return 0;
+    while (cap < need) {
+        if (cap > SIZE_MAX / 2) return 0;
+        cap *= 2;
+    }
+    return cap;
+}
+
+static void audit_chunk_bounds(size_t len, size_t chunk_id, size_t *start_out, size_t *chunk_len_out) {
+    size_t start = (len * chunk_id) / 3;
+    size_t end = (len * (chunk_id + 1)) / 3;
+    *start_out = start;
+    *chunk_len_out = end - start;
+}
+
+typedef struct audit_seed_entry {
+    uint64_t hash;
+    size_t target_idx;
+} audit_seed_entry;
+
+typedef struct audit_seed_index {
+    audit_seed_entry *entries;
+    size_t *heads;
+    size_t hash_cap;
+    size_t count;
+} audit_seed_index;
+
+static void audit_seed_index_free(audit_seed_index *idx) {
+    free(idx->entries);
+    free(idx->heads);
+    idx->entries = NULL;
+    idx->heads = NULL;
+    idx->hash_cap = 0;
+    idx->count = 0;
+}
+
+typedef struct audit_variant_slot {
+    uint64_t hash;
+    char *seq;
+    size_t len;
+    size_t owner_target;
+} audit_variant_slot;
+
+typedef struct audit_variant_set {
+    audit_variant_slot *slots;
+    size_t cap;
+    size_t count;
+} audit_variant_set;
+
+static void audit_variant_set_free(audit_variant_set *set) {
+    if (set->slots != NULL) {
+        for (size_t i = 0; i < set->cap; ++i) {
+            free(set->slots[i].seq);
+        }
+        free(set->slots);
+    }
+    set->slots = NULL;
+    set->cap = 0;
+    set->count = 0;
+}
+
+static int audit_variant_set_grow(audit_variant_set *set, size_t new_cap) {
+    audit_variant_slot *next = (audit_variant_slot *)calloc(new_cap, sizeof(audit_variant_slot));
+    if (next == NULL) return -1;
+    size_t mask = new_cap - 1;
+    if (set->slots != NULL) {
+        for (size_t i = 0; i < set->cap; ++i) {
+            if (set->slots[i].seq == NULL) continue;
+            size_t pos = (size_t)(set->slots[i].hash & mask);
+            while (next[pos].seq != NULL) pos = (pos + 1) & mask;
+            next[pos] = set->slots[i];
+        }
+        free(set->slots);
+    }
+    set->slots = next;
+    set->cap = new_cap;
     return 0;
 }
 
-static int push_unique_string(string_list *list, const char *s) {
-    if (string_list_contains(list, s)) return 0;
-    return push_string(list, s);
+static int audit_variant_set_insert(audit_variant_set *set, const char *seq, size_t len, size_t owner_target) {
+    if (set->cap == 0) {
+        if (audit_variant_set_grow(set, 1024) != 0) return -1;
+    } else if ((set->count + 1) * 2 > set->cap) {
+        if (set->cap > SIZE_MAX / 2) return -1;
+        if (audit_variant_set_grow(set, set->cap * 2) != 0) return -1;
+    }
+    uint64_t h = audit_hash_bytes(seq, len);
+    size_t mask = set->cap - 1;
+    size_t pos = (size_t)(h & mask);
+    while (set->slots[pos].seq != NULL) {
+        if (set->slots[pos].hash == h && set->slots[pos].len == len &&
+            memcmp(set->slots[pos].seq, seq, len) == 0) {
+            return 0;
+        }
+        pos = (pos + 1) & mask;
+    }
+    char *copy = xstrndup(seq, len);
+    if (copy == NULL) return -1;
+    set->slots[pos].hash = h;
+    set->slots[pos].seq = copy;
+    set->slots[pos].len = len;
+    set->slots[pos].owner_target = owner_target;
+    ++set->count;
+    return 0;
 }
 
-static int add_k1_variants_for_target(string_list *variants, const char *seq, size_t len) {
+static int audit_expand_k1_variants_into_set(audit_variant_set *set, const char *seq, size_t len,
+                                             size_t target_idx) {
     static const char dna[] = "ACGT";
-    if (push_unique_string(variants, seq) != 0) return -1;
+    if (audit_variant_set_insert(set, seq, len, target_idx) != 0) return -1;
     char buf[8192];
     if (len + 2 > sizeof(buf)) return -1;
 
@@ -7114,7 +7242,7 @@ static int add_k1_variants_for_target(string_list *variants, const char *seq, si
             memcpy(buf, seq, len);
             buf[pos] = dna[bi];
             buf[len] = '\0';
-            if (push_unique_string(variants, buf) != 0) return -1;
+            if (audit_variant_set_insert(set, buf, len, target_idx) != 0) return -1;
         }
     }
 
@@ -7123,7 +7251,7 @@ static int add_k1_variants_for_target(string_list *variants, const char *seq, si
             memcpy(buf, seq, pos);
             memcpy(buf + pos, seq + pos + 1, len - pos - 1);
             buf[len - 1] = '\0';
-            if (push_unique_string(variants, buf) != 0) return -1;
+            if (audit_variant_set_insert(set, buf, len - 1, target_idx) != 0) return -1;
         }
     }
 
@@ -7133,52 +7261,21 @@ static int add_k1_variants_for_target(string_list *variants, const char *seq, si
             buf[pos] = dna[bi];
             memcpy(buf + pos + 1, seq + pos, len - pos);
             buf[len + 1] = '\0';
-            if (push_unique_string(variants, buf) != 0) return -1;
+            if (audit_variant_set_insert(set, buf, len + 1, target_idx) != 0) return -1;
         }
     }
     return 0;
 }
 
-typedef struct variant_record {
-    char *key;
-    size_t target;
-} variant_record;
+typedef struct audit_ambiguous_row {
+    const char *seq;
+    unsigned long long within;
+} audit_ambiguous_row;
 
-typedef struct variant_record_list {
-    variant_record *items;
-    size_t count;
-    size_t cap;
-} variant_record_list;
-
-static void free_variant_record_list(variant_record_list *list) {
-    for (size_t i = 0; i < list->count; ++i) free(list->items[i].key);
-    free(list->items);
-    list->items = NULL;
-    list->count = 0;
-    list->cap = 0;
-}
-
-static int push_variant_record(variant_record_list *list, const char *key, size_t target) {
-    if (list->count == list->cap) {
-        size_t next_cap = list->cap == 0 ? 1024 : list->cap * 2;
-        variant_record *next = (variant_record *)realloc_array(list->items, next_cap, sizeof(variant_record));
-        if (next == NULL) return -1;
-        list->items = next;
-        list->cap = next_cap;
-    }
-    list->items[list->count].key = xstrndup(key, strlen(key));
-    if (list->items[list->count].key == NULL) return -1;
-    list->items[list->count].target = target;
-    ++list->count;
-    return 0;
-}
-
-static int cmp_variant_record(const void *a, const void *b) {
-    const variant_record *aa = (const variant_record *)a;
-    const variant_record *bb = (const variant_record *)b;
-    int c = strcmp(aa->key, bb->key);
-    if (c != 0) return c;
-    return aa->target > bb->target ? 1 : (aa->target < bb->target ? -1 : 0);
+static int cmp_audit_ambiguous_row(const void *a, const void *b) {
+    const audit_ambiguous_row *aa = (const audit_ambiguous_row *)a;
+    const audit_ambiguous_row *bb = (const audit_ambiguous_row *)b;
+    return strcmp(aa->seq, bb->seq);
 }
 
 typedef struct pair_record {
@@ -7306,6 +7403,465 @@ static int write_audit_summary_json(const char *out_dir, const char *audit_mode,
     return 0;
 }
 
+static size_t audit_emit_del2_hashes(const char *seq, size_t len, uint64_t *out_hashes) {
+    char buf[16];
+    size_t n = 0;
+    out_hashes[n++] = audit_hash_bytes(seq, len);
+    for (size_t i = 0; i < len; ++i) {
+        size_t k = 0;
+        for (size_t p = 0; p < len; ++p) {
+            if (p != i) buf[k++] = seq[p];
+        }
+        out_hashes[n++] = audit_hash_bytes(buf, k);
+    }
+    for (size_t i = 0; i < len; ++i) {
+        for (size_t j = i + 1; j < len; ++j) {
+            size_t k = 0;
+            for (size_t p = 0; p < len; ++p) {
+                if (p != i && p != j) buf[k++] = seq[p];
+            }
+            out_hashes[n++] = audit_hash_bytes(buf, k);
+        }
+    }
+    return n;
+}
+
+static int audit_build_chunk_index(const seq_table *targets, size_t min_len,
+                                   audit_seed_index *idx_out, size_t **lens_out, size_t *n_lens_out) {
+    memset(idx_out, 0, sizeof(*idx_out));
+    *lens_out = NULL;
+    *n_lens_out = 0;
+
+    size_t n_indexed = 0;
+    for (size_t i = 0; i < targets->count; ++i) {
+        if (targets->records[i].len >= min_len) ++n_indexed;
+    }
+    if (n_indexed == 0) return 0;
+    if (n_indexed > SIZE_MAX / 3) return -1;
+    size_t seed_need = n_indexed * 3;
+    if (seed_need > (SIZE_MAX - 1) / 2) return -1;
+    size_t hash_cap = audit_next_pow2_size(seed_need * 2 + 1);
+    if (hash_cap == 0 || hash_cap == SIZE_MAX) return -1;
+
+    size_t *raw_lens = (size_t *)malloc_array(n_indexed, sizeof(size_t));
+    if (raw_lens == NULL) return -1;
+    size_t li = 0;
+    for (size_t i = 0; i < targets->count; ++i) {
+        if (targets->records[i].len >= min_len) raw_lens[li++] = targets->records[i].len;
+    }
+    qsort(raw_lens, n_indexed, sizeof(size_t), cmp_size_asc);
+    size_t unique_lens = 0;
+    for (size_t i = 0; i < n_indexed; ++i) {
+        if (unique_lens == 0 || raw_lens[i] != raw_lens[unique_lens - 1]) {
+            raw_lens[unique_lens++] = raw_lens[i];
+        }
+    }
+
+    audit_seed_entry *entries = (audit_seed_entry *)malloc_array(seed_need, sizeof(audit_seed_entry));
+    size_t *heads = (size_t *)calloc(hash_cap + 1, sizeof(size_t));
+    if (entries == NULL || heads == NULL) {
+        free(raw_lens);
+        free(entries);
+        free(heads);
+        return -1;
+    }
+
+    size_t mask = hash_cap - 1;
+    for (size_t i = 0; i < targets->count; ++i) {
+        size_t len = targets->records[i].len;
+        if (len < min_len) continue;
+        const char *seq = targets->records[i].seq;
+        for (size_t cid = 0; cid < 3; ++cid) {
+            size_t c_start = 0;
+            size_t c_len = 0;
+            audit_chunk_bounds(len, cid, &c_start, &c_len);
+            uint64_t h = audit_seed_hash(len, cid, seq + c_start, c_len);
+            ++heads[(size_t)(h & mask) + 1];
+        }
+    }
+    for (size_t slot = 1; slot <= hash_cap; ++slot) {
+        heads[slot] += heads[slot - 1];
+    }
+    for (size_t i = 0; i < targets->count; ++i) {
+        size_t len = targets->records[i].len;
+        if (len < min_len) continue;
+        const char *seq = targets->records[i].seq;
+        for (size_t cid = 0; cid < 3; ++cid) {
+            size_t c_start = 0;
+            size_t c_len = 0;
+            audit_chunk_bounds(len, cid, &c_start, &c_len);
+            uint64_t h = audit_seed_hash(len, cid, seq + c_start, c_len);
+            size_t pos = heads[(size_t)(h & mask)]++;
+            entries[pos].hash = h;
+            entries[pos].target_idx = i;
+        }
+    }
+    for (size_t slot = hash_cap; slot > 0; --slot) {
+        heads[slot] = heads[slot - 1];
+    }
+    heads[0] = 0;
+
+    idx_out->entries = entries;
+    idx_out->heads = heads;
+    idx_out->hash_cap = hash_cap;
+    idx_out->count = seed_need;
+    *lens_out = raw_lens;
+    *n_lens_out = unique_lens;
+    return 0;
+}
+
+static int audit_build_short_del2_index(const seq_table *targets, audit_seed_index *idx_out) {
+    memset(idx_out, 0, sizeof(*idx_out));
+    size_t seed_need = 0;
+    for (size_t i = 0; i < targets->count; ++i) {
+        size_t len = targets->records[i].len;
+        if (len < 3 || len >= 9) continue;
+        size_t keys = 1 + len + (len * (len - 1)) / 2;
+        if (seed_need > SIZE_MAX - keys) return -1;
+        seed_need += keys;
+    }
+    if (seed_need == 0) return 0;
+    if (seed_need > (SIZE_MAX - 1) / 2) return -1;
+    size_t hash_cap = audit_next_pow2_size(seed_need * 2 + 1);
+    if (hash_cap == 0 || hash_cap == SIZE_MAX) return -1;
+
+    audit_seed_entry *entries = (audit_seed_entry *)malloc_array(seed_need, sizeof(audit_seed_entry));
+    size_t *heads = (size_t *)calloc(hash_cap + 1, sizeof(size_t));
+    if (entries == NULL || heads == NULL) {
+        free(entries);
+        free(heads);
+        return -1;
+    }
+
+    size_t mask = hash_cap - 1;
+    uint64_t hashes[40];
+    for (size_t i = 0; i < targets->count; ++i) {
+        size_t len = targets->records[i].len;
+        if (len < 3 || len >= 9) continue;
+        size_t n_h = audit_emit_del2_hashes(targets->records[i].seq, len, hashes);
+        for (size_t hi = 0; hi < n_h; ++hi) {
+            ++heads[(size_t)(hashes[hi] & mask) + 1];
+        }
+    }
+    for (size_t slot = 1; slot <= hash_cap; ++slot) {
+        heads[slot] += heads[slot - 1];
+    }
+    for (size_t i = 0; i < targets->count; ++i) {
+        size_t len = targets->records[i].len;
+        if (len < 3 || len >= 9) continue;
+        size_t n_h = audit_emit_del2_hashes(targets->records[i].seq, len, hashes);
+        for (size_t hi = 0; hi < n_h; ++hi) {
+            size_t pos = heads[(size_t)(hashes[hi] & mask)]++;
+            entries[pos].hash = hashes[hi];
+            entries[pos].target_idx = i;
+        }
+    }
+    for (size_t slot = hash_cap; slot > 0; --slot) {
+        heads[slot] = heads[slot - 1];
+    }
+    heads[0] = 0;
+
+    idx_out->entries = entries;
+    idx_out->heads = heads;
+    idx_out->hash_cap = hash_cap;
+    idx_out->count = seed_need;
+    return 0;
+}
+
+static size_t audit_lower_bound_size(const size_t *arr, size_t n, size_t target) {
+    size_t lo = 0;
+    size_t hi = n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (arr[mid] < target) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+static int audit_probe_chunk_index(const seq_table *targets, const audit_seed_index *idx,
+                                   const size_t *indexed_lens, size_t n_indexed_lens,
+                                   size_t a, int allow_any_order,
+                                   uint32_t *seen_gen, uint32_t gen,
+                                   pair_record_list *pairs_out) {
+    if (idx->count == 0 || n_indexed_lens == 0) return 0;
+    const char *seq_a = targets->records[a].seq;
+    size_t len_a = targets->records[a].len;
+    size_t min_len_b = len_a >= 2 ? len_a - 2 : 0;
+    size_t max_len_b = len_a <= SIZE_MAX - 2 ? len_a + 2 : SIZE_MAX;
+    size_t li = audit_lower_bound_size(indexed_lens, n_indexed_lens, min_len_b);
+    size_t mask = idx->hash_cap - 1;
+
+    for (; li < n_indexed_lens && indexed_lens[li] <= max_len_b; ++li) {
+        size_t len_b = indexed_lens[li];
+        for (size_t cid = 0; cid < 3; ++cid) {
+            size_t c_start = 0;
+            size_t c_len = 0;
+            audit_chunk_bounds(len_b, cid, &c_start, &c_len);
+            for (int delta = -2; delta <= 2; ++delta) {
+                if (delta < 0 && c_start < (size_t)(-delta)) continue;
+                size_t a_start = delta < 0 ? c_start - (size_t)(-delta) : c_start + (size_t)delta;
+                if (a_start > len_a || c_len > len_a - a_start) continue;
+                uint64_t h = audit_seed_hash(len_b, cid, seq_a + a_start, c_len);
+                size_t slot = (size_t)(h & mask);
+                for (size_t pos = idx->heads[slot]; pos < idx->heads[slot + 1]; ++pos) {
+                    if (idx->entries[pos].hash != h) continue;
+                    size_t b = idx->entries[pos].target_idx;
+                    if (!allow_any_order) {
+                        if (b <= a) continue;
+                    } else if (b == a) {
+                        continue;
+                    }
+                    if (targets->records[b].len != len_b) continue;
+                    if (seen_gen[b] == gen) continue;
+                    if (memcmp(targets->records[b].seq + c_start, seq_a + a_start, c_len) != 0) continue;
+                    seen_gen[b] = gen;
+                    int ok = qdaln_edit_distance_leq(seq_a, len_a, targets->records[b].seq, len_b, 2);
+                    if (ok < 0) return -1;
+                    if (ok) {
+                        if (push_pair_record(pairs_out, a, b) != 0) return -1;
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int audit_find_d2_pairs_fast(const seq_table *targets, pair_record_list *unique_pairs) {
+    if (targets->count < 2) return 0;
+
+    int rc = -1;
+    audit_seed_index chunk_idx = {0};
+    audit_seed_index short_idx = {0};
+    size_t *indexed_lens = NULL;
+    size_t n_indexed_lens = 0;
+    uint32_t *seen_gen = NULL;
+    uint32_t gen = 0;
+
+    size_t n_tiny = 0;
+    size_t n_short = 0;
+    for (size_t i = 0; i < targets->count; ++i) {
+        size_t len = targets->records[i].len;
+        if (len < 3) ++n_tiny;
+        else if (len < 9) ++n_short;
+    }
+
+    int use_short_fallback = n_short > 64;
+    size_t chunk_min_len = use_short_fallback ? 9 : 3;
+
+    if (audit_build_chunk_index(targets, chunk_min_len, &chunk_idx, &indexed_lens, &n_indexed_lens) != 0) {
+        goto done;
+    }
+    if (use_short_fallback) {
+        if (audit_build_short_del2_index(targets, &short_idx) != 0) goto done;
+    }
+
+    seen_gen = (uint32_t *)calloc(targets->count, sizeof(uint32_t));
+    if (seen_gen == NULL) goto done;
+
+    if (n_tiny > 0) {
+        for (size_t a = 0; a < targets->count; ++a) {
+            size_t len_a = targets->records[a].len;
+            if (len_a >= 3) continue;
+            const char *seq_a = targets->records[a].seq;
+            for (size_t b = 0; b < targets->count; ++b) {
+                size_t len_b = targets->records[b].len;
+                if (len_b > 4) continue;
+                if (len_b < 3 && b <= a) continue;
+                if (b == a) continue;
+                int ok = qdaln_edit_distance_leq(seq_a, len_a, targets->records[b].seq, len_b, 2);
+                if (ok < 0) goto done;
+                if (ok) {
+                    if (push_pair_record(unique_pairs, a, b) != 0) goto done;
+                }
+            }
+        }
+    }
+
+    if (chunk_idx.count > 0) {
+        for (size_t a = 0; a < targets->count; ++a) {
+            if (targets->records[a].len < chunk_min_len) continue;
+            if (++gen == 0) {
+                memset(seen_gen, 0, targets->count * sizeof(uint32_t));
+                gen = 1;
+            }
+            if (audit_probe_chunk_index(targets, &chunk_idx, indexed_lens, n_indexed_lens,
+                                        a, 0, seen_gen, gen, unique_pairs) != 0) {
+                goto done;
+            }
+        }
+    }
+
+    if (use_short_fallback && short_idx.count > 0) {
+        size_t short_mask = short_idx.hash_cap - 1;
+        uint64_t hashes[40];
+        for (size_t a = 0; a < targets->count; ++a) {
+            size_t len_a = targets->records[a].len;
+            if (len_a < 3 || len_a >= 9) continue;
+            const char *seq_a = targets->records[a].seq;
+            if (++gen == 0) {
+                memset(seen_gen, 0, targets->count * sizeof(uint32_t));
+                gen = 1;
+            }
+            size_t n_h = audit_emit_del2_hashes(seq_a, len_a, hashes);
+            for (size_t hi = 0; hi < n_h; ++hi) {
+                size_t slot = (size_t)(hashes[hi] & short_mask);
+                for (size_t pos = short_idx.heads[slot]; pos < short_idx.heads[slot + 1]; ++pos) {
+                    if (short_idx.entries[pos].hash != hashes[hi]) continue;
+                    size_t b = short_idx.entries[pos].target_idx;
+                    if (b <= a) continue;
+                    if (seen_gen[b] == gen) continue;
+                    seen_gen[b] = gen;
+                    size_t len_b = targets->records[b].len;
+                    if ((len_a > len_b ? len_a - len_b : len_b - len_a) > 2) continue;
+                    int ok = qdaln_edit_distance_leq(seq_a, len_a, targets->records[b].seq, len_b, 2);
+                    if (ok < 0) goto done;
+                    if (ok) {
+                        if (push_pair_record(unique_pairs, a, b) != 0) goto done;
+                    }
+                }
+            }
+            if (len_a >= 7 && chunk_idx.count > 0) {
+                if (audit_probe_chunk_index(targets, &chunk_idx, indexed_lens, n_indexed_lens,
+                                            a, 1, seen_gen, gen, unique_pairs) != 0) {
+                    goto done;
+                }
+            }
+        }
+    }
+
+    if (unique_pairs->count > 1) {
+        qsort(unique_pairs->items, unique_pairs->count, sizeof(pair_record), cmp_pair_record);
+        size_t out_n = 1;
+        for (size_t i = 1; i < unique_pairs->count; ++i) {
+            if (unique_pairs->items[i].a == unique_pairs->items[out_n - 1].a &&
+                unique_pairs->items[i].b == unique_pairs->items[out_n - 1].b) {
+                continue;
+            }
+            unique_pairs->items[out_n++] = unique_pairs->items[i];
+        }
+        unique_pairs->count = out_n;
+    }
+
+    rc = 0;
+
+done:
+    free(seen_gen);
+    free(indexed_lens);
+    audit_seed_index_free(&chunk_idx);
+    audit_seed_index_free(&short_idx);
+    return rc;
+}
+
+static int audit_write_ambiguous_variants(const seq_table *targets, const pair_record_list *d2_pairs,
+                                          const unsigned long long *near_k1, unsigned long long risk_pairs_k1,
+                                          const char *out_path, unsigned long long *ambiguous_count_out) {
+    int rc = -1;
+    FILE *variants_out = NULL;
+    size_t *nbr_offsets = NULL;
+    size_t *nbr_targets = NULL;
+    audit_variant_set vset = {0};
+    audit_ambiguous_row *rows = NULL;
+    size_t rows_count = 0;
+    size_t rows_cap = 0;
+    *ambiguous_count_out = 0;
+
+    variants_out = open_output_file(out_path);
+    if (variants_out == NULL) goto done;
+    fprintf(variants_out, "query_variant\ttargets_within_k1\n");
+
+    if (risk_pairs_k1 == 0 || d2_pairs->count == 0) {
+        if (close_output_file(variants_out) != 0) {
+            variants_out = NULL;
+            goto done;
+        }
+        variants_out = NULL;
+        rc = 0;
+        goto done;
+    }
+
+    if (targets->count == SIZE_MAX || d2_pairs->count > SIZE_MAX / 2) goto done;
+    size_t total_adj = d2_pairs->count * 2;
+    nbr_offsets = (size_t *)calloc(targets->count + 1, sizeof(size_t));
+    nbr_targets = (size_t *)malloc_array(total_adj, sizeof(size_t));
+    if (nbr_offsets == NULL || nbr_targets == NULL) goto done;
+
+    for (size_t i = 0; i < targets->count; ++i) {
+        if (near_k1[i] > SIZE_MAX - nbr_offsets[i]) goto done;
+        nbr_offsets[i + 1] = nbr_offsets[i] + (size_t)near_k1[i];
+    }
+    if (nbr_offsets[targets->count] != total_adj) goto done;
+
+    for (size_t p = 0; p < d2_pairs->count; ++p) {
+        size_t a = d2_pairs->items[p].a;
+        size_t b = d2_pairs->items[p].b;
+        nbr_targets[nbr_offsets[a]++] = b;
+        nbr_targets[nbr_offsets[b]++] = a;
+    }
+    for (size_t i = targets->count; i > 0; --i) {
+        nbr_offsets[i] = nbr_offsets[i - 1];
+    }
+    nbr_offsets[0] = 0;
+
+    for (size_t ti = 0; ti < targets->count; ++ti) {
+        if (near_k1[ti] == 0) continue;
+        if (audit_expand_k1_variants_into_set(&vset, targets->records[ti].seq,
+                                              targets->records[ti].len, ti) != 0) {
+            goto done;
+        }
+    }
+
+    for (size_t si = 0; si < vset.cap; ++si) {
+        if (vset.slots[si].seq == NULL) continue;
+        size_t owner = vset.slots[si].owner_target;
+        unsigned long long within = 1;
+        for (size_t ni = nbr_offsets[owner]; ni < nbr_offsets[owner + 1]; ++ni) {
+            size_t nb = nbr_targets[ni];
+            int ok = qdaln_edit_distance_leq(vset.slots[si].seq, vset.slots[si].len,
+                                             targets->records[nb].seq, targets->records[nb].len, 1);
+            if (ok < 0) goto done;
+            if (ok) ++within;
+        }
+        if (within >= 2) {
+            if (rows_count == rows_cap) {
+                size_t next_cap = rows_cap == 0 ? 256 : rows_cap * 2;
+                audit_ambiguous_row *next =
+                    (audit_ambiguous_row *)realloc_array(rows, next_cap, sizeof(audit_ambiguous_row));
+                if (next == NULL) goto done;
+                rows = next;
+                rows_cap = next_cap;
+            }
+            rows[rows_count].seq = vset.slots[si].seq;
+            rows[rows_count].within = within;
+            ++rows_count;
+        }
+    }
+
+    if (rows_count > 1) {
+        qsort(rows, rows_count, sizeof(audit_ambiguous_row), cmp_audit_ambiguous_row);
+    }
+    for (size_t i = 0; i < rows_count; ++i) {
+        fprintf(variants_out, "%s\t%llu\n", rows[i].seq, rows[i].within);
+    }
+    *ambiguous_count_out = (unsigned long long)rows_count;
+
+    if (close_output_file(variants_out) != 0) {
+        variants_out = NULL;
+        goto done;
+    }
+    variants_out = NULL;
+    rc = 0;
+
+done:
+    if (close_output_file(variants_out) != 0) rc = -1;
+    free(rows);
+    audit_variant_set_free(&vset);
+    free(nbr_targets);
+    free(nbr_offsets);
+    return rc;
+}
+
 static int audit_fast_outputs(const seq_table *targets, const char *out_dir, int k) {
     int rc = -1;
     int min_dist = -1;
@@ -7319,14 +7875,11 @@ static int audit_fast_outputs(const seq_table *targets, const char *out_dir, int
     size_t *nearest_idx = NULL;
     unsigned long long *near_k1 = NULL;
     size_t *parent = NULL;
-    variant_record_list variants = {0};
-    pair_record_list candidate_pairs = {0};
     pair_record_list unique_pairs = {0};
     FILE *pairs = NULL;
     FILE *clusters = NULL;
     FILE *safety = NULL;
     FILE *summary = NULL;
-    FILE *variants_out = NULL;
     char path[4096];
 
     nearest_dist = (int *)malloc_array(targets->count == 0 ? 1 : targets->count, sizeof(int));
@@ -7340,67 +7893,7 @@ static int audit_fast_outputs(const seq_table *targets, const char *out_dir, int
         parent[i] = i;
     }
 
-    for (size_t i = 0; i < targets->count; ++i) {
-        string_list local = {0};
-        if (add_k1_variants_for_target(&local, targets->records[i].seq, targets->records[i].len) != 0) {
-            free_string_list(&local);
-            goto done;
-        }
-        for (size_t v = 0; v < local.count; ++v) {
-            if (push_variant_record(&variants, local.items[v], i) != 0) {
-                free_string_list(&local);
-                goto done;
-            }
-        }
-        free_string_list(&local);
-    }
-    qsort(variants.items, variants.count, sizeof(variant_record), cmp_variant_record);
-
-    if (path_join(path, sizeof(path), out_dir, "ambiguous_variants.tsv") != 0) goto done;
-    variants_out = open_output_file(path);
-    if (variants_out == NULL) goto done;
-    fprintf(variants_out, "query_variant\ttargets_within_k1\n");
-
-    for (size_t start = 0; start < variants.count;) {
-        size_t end = start + 1;
-        while (end < variants.count && strcmp(variants.items[start].key, variants.items[end].key) == 0) ++end;
-        size_t unique_targets = 0;
-        size_t last_target = (size_t)-1;
-        for (size_t i = start; i < end; ++i) {
-            if (variants.items[i].target != last_target) {
-                variants.items[start + unique_targets].target = variants.items[i].target;
-                last_target = variants.items[i].target;
-                ++unique_targets;
-            }
-        }
-        if (unique_targets >= 2) {
-            ++ambiguous_query_variants_k1;
-            fprintf(variants_out, "%s\t%zu\n", variants.items[start].key, unique_targets);
-            for (size_t i = 0; i < unique_targets; ++i) {
-                for (size_t j = i + 1; j < unique_targets; ++j) {
-                    if (push_pair_record(&candidate_pairs, variants.items[start + i].target,
-                                         variants.items[start + j].target) != 0) {
-                        goto done;
-                    }
-                }
-            }
-        }
-        start = end;
-    }
-    if (close_output_file(variants_out) != 0) {
-        variants_out = NULL;
-        goto done;
-    }
-    variants_out = NULL;
-
-    qsort(candidate_pairs.items, candidate_pairs.count, sizeof(pair_record), cmp_pair_record);
-    for (size_t i = 0; i < candidate_pairs.count; ++i) {
-        if (i > 0 && candidate_pairs.items[i].a == candidate_pairs.items[i - 1].a &&
-            candidate_pairs.items[i].b == candidate_pairs.items[i - 1].b) {
-            continue;
-        }
-        if (push_pair_record(&unique_pairs, candidate_pairs.items[i].a, candidate_pairs.items[i].b) != 0) goto done;
-    }
+    if (audit_find_d2_pairs_fast(targets, &unique_pairs) != 0) goto done;
 
     if (path_join(path, sizeof(path), out_dir, "collision_pairs.tsv") != 0) goto done;
     pairs = open_output_file(path);
@@ -7442,6 +7935,12 @@ static int audit_fast_outputs(const seq_table *targets, const char *out_dir, int
     }
     pairs = NULL;
 
+    if (path_join(path, sizeof(path), out_dir, "ambiguous_variants.tsv") != 0) goto done;
+    if (audit_write_ambiguous_variants(targets, &unique_pairs, near_k1, risk_pairs_k1,
+                                       path, &ambiguous_query_variants_k1) != 0) {
+        goto done;
+    }
+
     if (path_join(path, sizeof(path), out_dir, "target_safety.tsv") != 0) goto done;
     safety = open_output_file(path);
     if (safety == NULL) goto done;
@@ -7474,6 +7973,7 @@ static int audit_fast_outputs(const seq_table *targets, const char *out_dir, int
     clusters = NULL;
 
     size_t unique_sequences = count_unique_target_sequences(targets);
+    if (targets->count > 0 && unique_sequences == 0) goto done;
     if (path_join(path, sizeof(path), out_dir, "audit_summary.tsv") != 0) goto done;
     summary = open_output_file(path);
     if (summary == NULL) goto done;
@@ -7521,13 +8021,10 @@ done:
     if (close_output_file(clusters) != 0) rc = 1;
     if (close_output_file(safety) != 0) rc = 1;
     if (close_output_file(summary) != 0) rc = 1;
-    if (close_output_file(variants_out) != 0) rc = 1;
     free(nearest_dist);
     free(nearest_idx);
     free(near_k1);
     free(parent);
-    free_variant_record_list(&variants);
-    free_pair_record_list(&candidate_pairs);
     free_pair_record_list(&unique_pairs);
     return rc;
 }
@@ -7582,12 +8079,11 @@ static int run_audit(const char *argv0, int argc, char **argv) {
     size_t *nearest_idx = NULL;
     unsigned long long *near_k1 = NULL;
     size_t *parent = NULL;
+    pair_record_list d2_pairs = {0};
     FILE *pairs = NULL;
     FILE *clusters = NULL;
     FILE *safety = NULL;
     FILE *summary = NULL;
-    FILE *variants_out = NULL;
-    string_list k1_variants = {0};
     unsigned long long ambiguous_query_variants_k1 = 0;
     char path[4096];
 
@@ -7647,6 +8143,10 @@ static int run_audit(const char *argv0, int argc, char **argv) {
                 ++near_k1[ti];
                 ++near_k1[j];
                 uf_union(parent, ti, j);
+                if (push_pair_record(&d2_pairs, ti, j) != 0) {
+                    fprintf(stderr, "out of memory\n");
+                    goto done;
+                }
             }
             if (d <= 4) ++risk_pairs_k2;
             int hd = hamming_distance_cli(targets.records[ti].seq, targets.records[ti].len,
@@ -7703,48 +8203,18 @@ static int run_audit(const char *argv0, int argc, char **argv) {
     }
     clusters = NULL;
 
-    size_t unique_sequences = 0;
-    for (size_t ti = 0; ti < targets.count; ++ti) {
-        int seen = 0;
-        for (size_t j = 0; j < ti; ++j) {
-            if (targets.records[ti].len == targets.records[j].len &&
-                memcmp(targets.records[ti].seq, targets.records[j].seq, targets.records[ti].len) == 0) {
-                seen = 1;
-                break;
-            }
-        }
-        if (!seen) ++unique_sequences;
+    size_t unique_sequences = count_unique_target_sequences(&targets);
+    if (targets.count > 0 && unique_sequences == 0) {
+        fprintf(stderr, "out of memory\n");
+        goto done;
     }
 
     if (path_join(path, sizeof(path), out_dir, "ambiguous_variants.tsv") != 0) goto done;
-    variants_out = open_output_file(path);
-    if (variants_out == NULL) goto done;
-    fprintf(variants_out, "query_variant\ttargets_within_k1\n");
-    for (size_t ti = 0; ti < targets.count; ++ti) {
-        if (add_k1_variants_for_target(&k1_variants, targets.records[ti].seq, targets.records[ti].len) != 0) {
-            fprintf(stderr, "failed to enumerate k=1 variants\n");
-            goto done;
-        }
-    }
-    for (size_t vi = 0; vi < k1_variants.count; ++vi) {
-        unsigned long long within = 0;
-        size_t q_len = strlen(k1_variants.items[vi]);
-        for (size_t ti = 0; ti < targets.count; ++ti) {
-            int ok = qdaln_edit_distance_leq(k1_variants.items[vi], q_len, targets.records[ti].seq,
-                                             targets.records[ti].len, 1);
-            if (ok < 0) goto done;
-            if (ok) ++within;
-        }
-        if (within >= 2) {
-            ++ambiguous_query_variants_k1;
-            fprintf(variants_out, "%s\t%llu\n", k1_variants.items[vi], within);
-        }
-    }
-    if (close_output_file(variants_out) != 0) {
-        variants_out = NULL;
+    if (audit_write_ambiguous_variants(&targets, &d2_pairs, near_k1, risk_pairs_k1,
+                                       path, &ambiguous_query_variants_k1) != 0) {
+        fprintf(stderr, "failed to enumerate k=1 variants\n");
         goto done;
     }
-    variants_out = NULL;
 
     if (path_join(path, sizeof(path), out_dir, "audit_summary.tsv") != 0) goto done;
     summary = open_output_file(path);
@@ -7811,8 +8281,7 @@ done:
     if (close_output_file(clusters) != 0) rc = 1;
     if (close_output_file(safety) != 0) rc = 1;
     if (close_output_file(summary) != 0) rc = 1;
-    if (close_output_file(variants_out) != 0) rc = 1;
-    free_string_list(&k1_variants);
+    free_pair_record_list(&d2_pairs);
     free(nearest_dist);
     free(nearest_idx);
     free(near_k1);

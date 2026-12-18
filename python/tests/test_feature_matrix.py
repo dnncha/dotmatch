@@ -139,8 +139,7 @@ def test_feature_matrix_cli_writes_full_artifact_set(tmp_path: Path) -> None:
         check=False,
         env=LEGACY_ENV,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert completed.returncode == 0, completed.stderr

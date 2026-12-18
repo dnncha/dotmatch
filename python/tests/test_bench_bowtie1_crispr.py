@@ -121,8 +121,7 @@ def test_allow_missing_writes_not_installed_row(tmp_path):
         check=False,
         env=env,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
 
     assert result.returncode == 0, result.stderr
