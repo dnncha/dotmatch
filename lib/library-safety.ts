@@ -136,11 +136,12 @@ export function parseLibraryWithMeta(text: string, options?: ParseOptions): Pars
   const stripped = text.replace(/^\uFEFF/, "");
   const delimiter = detectDelimiter(stripped, options?.filename);
   const records = parseDelimitedRecords(stripped, delimiter);
-  if (!records.length) throw new Error("Paste a library, upload a CSV/TSV file, or load the synthetic example.");
+  if (!records.length) throw new Error("Paste a library, choose a local CSV, TSV, or TXT file, or load the synthetic example.");
   const width = records[0].cells.length;
   for (const record of records) {
     if (record.cells.length !== width) throw new Error(`Line ${record.rowNumber}: expected ${width} columns to match the first row, but found ${record.cells.length}.`);
   }
+  const headerLine = records[0].rowNumber;
   const firstCells = records[0].cells;
   const header = firstCells.map(cell => cell.toLowerCase());
   const sequenceOnlyHeader = header.length === 1 && SEQ_COLUMN_SET.has(header[0]);
@@ -148,21 +149,51 @@ export function parseLibraryWithMeta(text: string, options?: ParseOptions): Pars
   const hasSeq = header.some(c => SEQ_COLUMN_SET.has(c));
   const named = sequenceOnlyHeader || (hasId && hasSeq);
   if (!named && (hasId || hasSeq)) {
-    throw new Error("Header names an ID or sequence column, but not both. Add the missing column header.");
+    const matched = hasId
+      ? firstCells.filter((_, i) => ID_COLUMN_SET.has(header[i]))
+      : firstCells.filter((_, i) => SEQ_COLUMN_SET.has(header[i]));
+    const foundRole = hasId ? "ID" : "sequence";
+    const missingRole = hasId ? "sequence" : "ID";
+    const missingArticle = hasId ? "a" : "an";
+    throw new Error(`Line ${headerLine}: header matches ${foundRole} ${matched.length === 1 ? "column" : "columns"} (${matched.join(", ")}), but is missing ${missingArticle} ${missingRole} column. Add ${missingArticle} ${missingRole} column header.`);
   }
   let idCol = 0, seqCol = 1, geneCol = -1;
   let sequenceOnly = false;
   const ignoredColumns: string[] = [];
   let startIndex = 0;
   if (named) {
-    const idMatches = header.filter(c => ID_COLUMN_SET.has(c)).length;
-    const seqMatches = header.filter(c => SEQ_COLUMN_SET.has(c)).length;
-    const geneMatches = header.filter(c => GENE_COLUMN_SET.has(c)).length;
-    if (idMatches > 1 || seqMatches > 1 || geneMatches > 1) {
-      throw new Error("Header contains multiple possible ID, sequence, or gene columns. Use unambiguous column names.");
+    const idCols = firstCells.filter((_, i) => ID_COLUMN_SET.has(header[i]));
+    const seqCols = firstCells.filter((_, i) => SEQ_COLUMN_SET.has(header[i]));
+    const geneCols = firstCells.filter((_, i) => GENE_COLUMN_SET.has(header[i]));
+    const ambiguousRoles: string[] = [];
+    if (idCols.length > 1) ambiguousRoles.push(`ID (${idCols.join(", ")})`);
+    if (seqCols.length > 1) ambiguousRoles.push(`sequence (${seqCols.join(", ")})`);
+    if (geneCols.length > 1) ambiguousRoles.push(`gene (${geneCols.join(", ")})`);
+    if (ambiguousRoles.length > 0) {
+      throw new Error(`Line ${headerLine}: header contains multiple ${ambiguousRoles.join("; ")} columns. Use unambiguous column names.`);
     }
-    if (new Set(header).size !== header.length || header.some(name => !name)) {
-      throw new Error("Header contains duplicate or empty column names.");
+    const seen = new Set<string>();
+    const duplicateNames: string[] = [];
+    const duplicateKeys = new Set<string>();
+    const emptyPositions: number[] = [];
+    for (let i = 0; i < header.length; i++) {
+      const key = header[i];
+      if (!key) {
+        emptyPositions.push(i + 1);
+      } else if (seen.has(key)) {
+        if (!duplicateKeys.has(key)) {
+          duplicateKeys.add(key);
+          duplicateNames.push(firstCells[i]);
+        }
+      } else {
+        seen.add(key);
+      }
+    }
+    if (duplicateNames.length > 0 || emptyPositions.length > 0) {
+      const issues: string[] = [];
+      if (duplicateNames.length > 0) issues.push(`duplicate column ${duplicateNames.length === 1 ? "name" : "names"} (${duplicateNames.join(", ")})`);
+      if (emptyPositions.length > 0) issues.push(`empty header ${emptyPositions.length === 1 ? "cell at column" : "cells at columns"} ${emptyPositions.join(", ")}`);
+      throw new Error(`Line ${headerLine}: header contains ${issues.join(" and ")}.`);
     }
     if (sequenceOnlyHeader) {
       sequenceOnly = true;
