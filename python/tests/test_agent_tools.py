@@ -609,7 +609,7 @@ def test_agent_revises_a_wrong_reverse_orientation_without_editing_original(
     reads_dir.mkdir()
     (reads_dir / "sample.fastq").write_text(
         "".join(
-            f"@read_{index}_{repeat}\n{reverse_complement('NN' + sequence + 'AA')}\n+\nIIIIIIIIIIII\n"
+            f"@read_{index}_{repeat}\n{reverse_complement('NNN' + sequence + 'A')}\n+\nIIIIIIIIIIII\n"
             for index, sequence in enumerate(sequences)
             for repeat in range(10)
         ),
@@ -630,6 +630,7 @@ def test_agent_revises_a_wrong_reverse_orientation_without_editing_original(
     original = Path(prepared["spec"]["path"])
     inferred = original.read_text(encoding="utf-8")
     assert 'orientation = "reverse_complement"' in inferred
+    assert "start = 1\n" in inferred
 
     # Simulate a reviewed-but-wrong starting hypothesis. The agent must keep
     # this file immutable once execution begins and write assay.agent-r1.toml.
@@ -650,8 +651,10 @@ def test_agent_revises_a_wrong_reverse_orientation_without_editing_original(
     assert 'orientation = "reverse_complement"' in candidate.read_text(encoding="utf-8")
     assert original.read_bytes() == wrong_hash
     assert [item["revision"] for item in completed["result"]["revision_history"]] == [0, 1]
-    oriented = candidate.parent / "assay_out.agent-r1" / "oriented_inputs" / "sample.reverse-complement.fastq"
-    assert oriented.is_file()
+    oriented_dir = candidate.parent / "assay_out.agent-r1" / "oriented_inputs"
+    assert not oriented_dir.exists()
+    summary = json.loads((candidate.parent / "assay_out.agent-r1" / "summary.json").read_text(encoding="utf-8"))
+    assert summary["reverse_complement"] is True
     handed_off = invoke_tool(
         "handoff_assay",
         {
