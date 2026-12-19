@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import statistics
 from pathlib import Path
 
@@ -109,6 +110,17 @@ def audit(path: Path, report: Path | None = None) -> AuditResult:
         result.failures.append(f"empty native exact benchmark CSV: {path.as_posix()}")
         return result
 
+    for line, row in enumerate(rows, 2):
+        for field in ("reads_per_sec", "verified_per_read"):
+            try:
+                number = float(row.get(field, ""))
+            except (TypeError, ValueError):
+                number = float("nan")
+            if not math.isfinite(number) or number < 0 or (field == "reads_per_sec" and number == 0):
+                result.failures.append(f"{path}:{line}: invalid {field} for {row.get('tool')}")
+        if row.get("mismatches") not in {"0", "0.0"}:
+            result.failures.append(f"{path}:{line}: missing or nonzero assignment mismatches for {row.get('tool')}")
+
     direct = [row for row in rows if row.get("tool") in {"dotmatch_exact_direct", "dotmatch_exact_batch"} and row.get("k") == "0"]
     exact_hash = [row for row in rows if row.get("tool") == "exact_hash_lookup" and row.get("k") == "0"]
     edlib = [row for row in rows if row.get("tool") == "edlib_native_scan" and row.get("k") == "0"]
@@ -120,8 +132,6 @@ def audit(path: Path, report: Path | None = None) -> AuditResult:
         result.failures.append("native exact benchmark must include edlib_native_scan k=0 rows")
 
     for row in direct + exact_hash + edlib:
-        if row.get("mismatches") not in {"0", "0.0", ""}:
-            result.failures.append(f"{row.get('tool')} row has assignment mismatches for {_key(row)}")
         if _fnum(row, "reads_per_sec") <= 0.0:
             result.failures.append(f"{row.get('tool')} row has non-positive throughput for {_key(row)}")
 
@@ -147,7 +157,7 @@ def audit(path: Path, report: Path | None = None) -> AuditResult:
     if direct and missing_pairs:
         result.failures.append(f"native exact benchmark is missing {missing_pairs} exact_hash_lookup comparison rows")
     if ratios:
-        result.passed.append(f"dotmatch exact/exact_hash_lookup median ratio: {sorted(ratios)[len(ratios) // 2]:.3f}")
+        result.passed.append(f"dotmatch exact/exact_hash_lookup median ratio: {statistics.median(ratios):.3f}")
     if not large_library_ratios:
         result.failures.append("native exact benchmark must include n_targets>=4096 exact-hash comparison rows")
     elif min(large_library_ratios) <= 1.0:
@@ -194,8 +204,6 @@ def audit(path: Path, report: Path | None = None) -> AuditResult:
     missing_edlib = 0
     missing_approximate = 0
     for row in indexed_k1:
-        if row.get("mismatches") not in {"0", "0.0", ""}:
-            result.failures.append(f"dotmatch_indexed k=1 row has assignment mismatches for {_key(row)}")
         if _fnum(row, "reads_per_sec") <= 0.0:
             result.failures.append(f"dotmatch_indexed k=1 row has non-positive throughput for {_key(row)}")
         edlib_row = edlib_by_key.get(_key(row))
@@ -226,14 +234,14 @@ def audit(path: Path, report: Path | None = None) -> AuditResult:
             f"native k=1 indexed benchmark is missing {missing_approximate} BK-tree/neighbor comparison rows"
         )
     if edlib_ratios:
-        result.passed.append(f"dotmatch k=1/edlib median ratio: {sorted(edlib_ratios)[len(edlib_ratios) // 2]:.3f}")
+        result.passed.append(f"dotmatch k=1/edlib median ratio: {statistics.median(edlib_ratios):.3f}")
         if min(edlib_ratios) <= 10.0:
             result.failures.append(
                 f"native k=1 indexed rows must beat exhaustive Edlib scan by >10x; minimum ratio {min(edlib_ratios):.3f}"
             )
     if approximate_ratios:
         result.passed.append(
-            f"dotmatch k=1/best approximate-baseline median ratio: {sorted(approximate_ratios)[len(approximate_ratios) // 2]:.3f}"
+            f"dotmatch k=1/best approximate-baseline median ratio: {statistics.median(approximate_ratios):.3f}"
         )
     if large_library_approximate_ratios:
         result.passed.append(
@@ -277,8 +285,6 @@ def audit(path: Path, report: Path | None = None) -> AuditResult:
     k2_modes = {row.get("error_mode", "") for row in indexed_k2}
     missing_k2_edlib = 0
     for row in indexed_k2:
-        if row.get("mismatches") not in {"0", "0.0", ""}:
-            result.failures.append(f"dotmatch_indexed k=2 row has assignment mismatches for {_key(row)}")
         if _fnum(row, "reads_per_sec") <= 0.0:
             result.failures.append(f"dotmatch_indexed k=2 row has non-positive throughput for {_key(row)}")
         edlib_row = edlib_k2_by_key.get(_key(row))
@@ -297,7 +303,7 @@ def audit(path: Path, report: Path | None = None) -> AuditResult:
     if indexed_k2 and not {"one_insertion", "one_deletion"}.issubset(k2_modes):
         result.failures.append("native k=2 benchmark must include both one_insertion and one_deletion rows")
     if k2_ratios:
-        result.passed.append(f"dotmatch k=2/edlib median ratio: {sorted(k2_ratios)[len(k2_ratios) // 2]:.3f}")
+        result.passed.append(f"dotmatch k=2/edlib median ratio: {statistics.median(k2_ratios):.3f}")
     if large_library_k2_ratios:
         result.passed.append(
             f"large-library dotmatch k=2/edlib minimum ratio: {min(large_library_k2_ratios):.3f}"
@@ -331,8 +337,6 @@ def audit(path: Path, report: Path | None = None) -> AuditResult:
     large_library_k2_substitution_verified: list[float] = []
     missing_k2_substitution_edlib = 0
     for row in indexed_k2_substitution:
-        if row.get("mismatches") not in {"0", "0.0", ""}:
-            result.failures.append(f"dotmatch_indexed k=2 substitution row has assignment mismatches for {_key(row)}")
         if _fnum(row, "reads_per_sec") <= 0.0:
             result.failures.append(f"dotmatch_indexed k=2 substitution row has non-positive throughput for {_key(row)}")
         edlib_row = edlib_k2_by_key.get(_key(row))
@@ -352,7 +356,7 @@ def audit(path: Path, report: Path | None = None) -> AuditResult:
     if k2_substitution_ratios:
         result.passed.append(
             "dotmatch k=2 substitution/edlib median ratio: "
-            f"{sorted(k2_substitution_ratios)[len(k2_substitution_ratios) // 2]:.3f}"
+            f"{statistics.median(k2_substitution_ratios):.3f}"
         )
     if large_library_k2_substitution_ratios:
         result.passed.append(

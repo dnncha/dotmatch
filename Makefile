@@ -30,8 +30,6 @@ LLVM_PROFDATA ?= $(shell command -v llvm-profdata 2>/dev/null || xcrun --find ll
 LLVM_COV ?= $(shell command -v llvm-cov 2>/dev/null || xcrun --find llvm-cov 2>/dev/null)
 UNAME_S := $(shell uname -s)
 UNAME_M := $(shell uname -m)
-# Opt out with DOTMATCH_DISABLE_AVX2=1 when the toolchain march (for example
-# Bioconda osx-64 -march=core2) cannot accept an unconditional -mavx2 append.
 ifeq ($(UNAME_M),x86_64)
 ifneq ($(DOTMATCH_DISABLE_AVX2),1)
 CFLAGS += -mavx2
@@ -494,6 +492,7 @@ typecheck: | dev-env
 	$(TYPE_PYTHON) -m pyright
 
 lint: | dev-env
+	python3 tools/check_benchmark_stats.py
 	$(TYPE_PYTHON) -m ruff check $(TYPED_PYTHON_SOURCES)
 	$(TYPE_PYTHON) -m ruff check --select F,UP022 python scripts tests tools examples
 

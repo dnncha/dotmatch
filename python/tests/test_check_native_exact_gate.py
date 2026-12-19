@@ -345,3 +345,25 @@ def test_native_report_gate_accepts_matching_gated_scaling_rows(tmp_path):
     )
 
     assert result.failures == []
+
+
+def test_even_samples_and_invalid_evidence(tmp_path):
+    checker = _load_checker()
+    path = tmp_path / "native.csv"
+    rest = (
+        _row("exact_hash_lookup", rps=100.0)
+        + _row("edlib_native_scan", rps=1.0)
+        + _row("dotmatch_exact_batch", rps=180.0, n_targets=8192)
+        + _row("exact_hash_lookup", rps=100.0, n_targets=8192)
+        + _row("edlib_native_scan", rps=1.0, n_targets=8192)
+        + _valid_k1_rows()
+        + _valid_k2_substitution_rows()
+        + _valid_k2_rows()
+    )
+    path.write_text(HEADER + _row("dotmatch_exact_batch", rps=120.0) + rest)
+    result = checker.audit(path)
+    assert result.failures == []
+    assert "dotmatch exact/exact_hash_lookup median ratio: 1.500" in result.passed
+    for rate, mismatch in [(float("nan"), "0"), (float("inf"), "0"), (120, "")]:
+        path.write_text(HEADER + _row("dotmatch_exact_batch", rps=rate, mismatches=mismatch) + rest)
+        assert not checker.audit(path).ok
