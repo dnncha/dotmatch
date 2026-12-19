@@ -32,6 +32,26 @@ async function exercise(browser, width) {
   });
   page.on("request", r => requests.push([r.method(), r.url()]));
   await page.goto(route);
+  const benchmark = page.locator("#guide-counter-benchmark");
+  const selector = benchmark.getByRole("combobox", { name: "Comparison" });
+  await selector.selectOption("archived.compat");
+  await benchmark.getByText(/174,874 count cells/).waitFor();
+  await benchmark.getByText(/Inspect all 8 pairs/).click();
+  assert.equal(await benchmark.locator("tbody tr").count(), 8);
+  const before = await benchmark.locator("tbody").innerText();
+  await benchmark.getByRole("button", {name: "Exact only"}).click();
+  await benchmark.getByRole("button", {name: "Exact only", pressed: true}).waitFor();
+  assert.notEqual(await benchmark.locator("tbody").innerText(), before);
+  await selector.selectOption("simulated.count");
+  await benchmark.getByText(/87,437 count cells/).waitFor();
+  assert(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)));
+  await selector.selectOption("archived.compat");
+  await benchmark.getByRole("button", {name: "One mismatch"}).click();
+  await benchmark.getByText(/Inspect all 8 pairs/).click();
+  if (process.env.DOTMATCH_SCREENSHOTS) {
+    await benchmark.evaluate(el => window.scrollTo({top: el.getBoundingClientRect().top + scrollY - 75, behavior: "instant"}));
+    await page.screenshot({path: path.join(process.env.DOTMATCH_SCREENSHOTS, `counter-benchmark-${width}.png`)});
+  }
   await page.getByRole("link", { name: "Count FASTQ reads", exact: true }).click();
   await page.getByRole("heading", { name: "Count FASTQ reads" }).waitFor();
   await page.keyboard.press("Tab");

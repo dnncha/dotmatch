@@ -1,5 +1,11 @@
 import { docsUrl, siteAsset } from "./site-metadata";
+import report from "../public/benchmarks/count-v0.9.json";
+import { verifyBenchmark } from "../lib/count-evidence";
+import { CountEvidence } from "./count-evidence";
+import evidence from "./count-evidence.module.css";
 import styles from "./research.module.css";
+
+const trials = verifyBenchmark(report).sort((a, b) => a.workload.localeCompare(b.workload));
 
 export function GuideCounterBenchmark({
   showGraphs = false,
@@ -13,10 +19,13 @@ export function GuideCounterBenchmark({
       aria-labelledby="guide-counter-title"
     >
       <h2 id="guide-counter-title">
-        Faster one-mismatch counting, identical counts
+        How fast is a complete count?
       </h2>
+      <CountEvidence trials={trials} />
+      <details className={evidence.history}>
+      <summary>Earlier controlled comparison with one and four samples</summary>
       <p>
-        In paired benchmarks on the source checkout,{" "}
+        In an earlier set of paired benchmarks,{" "}
         <code>dotmatch guide-counter count</code> matched unmodified{" "}
         <code>guide-counter</code> 0.1.3 across full guide-by-sample count
         matrices on controlled 100k-read and 1M-read FASTQs against the
@@ -37,9 +46,9 @@ export function GuideCounterBenchmark({
         </div>
       </dl>
       <p className={styles.caption}>
-        Five paired repeats on one CPU thread. <code>guide-counter</code> is
-        faster in the tested exact-mode 1M-read cases; full experimental-screen
-        performance and biological accuracy require separate validation.
+        Five paired repeats on one CPU thread. <code>guide-counter</code> was
+        faster in the exact-mode million-read cases on this earlier build.
+        Biological accuracy requires separate validation.
       </p>
       <div className={styles.actions}>
         <a
@@ -84,6 +93,7 @@ export function GuideCounterBenchmark({
           </figure>
         </>
       )}
+      </details>
     </section>
   );
 }

@@ -30,6 +30,7 @@ LIBRARY = Path("benchmarks/real/data/yusa_library.csv")
 SEED = 20261002 + 1000100
 SAMPLES = 500000
 MEASURE = WORK / "clock"
+ARCHIVE = ROOT / "benchmarks/raw/mageck_yusa_public_reference_spotcheck.json"
 
 
 def fetch(url, path, sha, length=None):
@@ -49,11 +50,19 @@ def fetch(url, path, sha, length=None):
             time.sleep(2)
 
 
-def public_input(accession):
-    source = WORK / f"{accession}.gzip-prefix"
+def public_input(accession, complete=False):
     url = f"https://ftp.sra.ebi.ac.uk/vol1/fastq/ERR376/{accession}/{accession}.fastq.gz"
-    fetch(url, source, PREFIXES[accession], 18 * 1024 * 1024)
     path = WORK / f"{accession}.fastq.gz"
+    if complete:
+        path = WORK / "complete" / path.name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        expected = json.loads(ARCHIVE.read_bytes())["input_sha256"]
+        if expected[LIBRARY.name] != digest(LIBRARY):
+            raise ValueError("Reference library differs")
+        fetch(url, path, expected[path.name])
+        return path
+    source = WORK / f"{accession}.gzip-prefix"
+    fetch(url, source, PREFIXES[accession], 18 * 1024 * 1024)
     with gzip.open(source, "rb") as stream, path.open("wb") as raw, gzip.GzipFile(
             fileobj=raw, mode="wb", mtime=0, compresslevel=6) as out:
         for i in range(SAMPLES):
@@ -112,7 +121,7 @@ def rotate(names, number):
     return order[::-1] if number % 2 else order
 
 
-def benchmark(tools, kind, files, mode, k, repeats):
+def benchmark(tools, kind, files, mode, k, repeats, total=1000000):
     case = {"workload": kind, "inputs": [str(f.name) for f in files], "mode": mode, "k": k, "measurements": []}
     names = list(tools) if mode == "compat" else list(tools)[:-1]
     expected = None
@@ -130,7 +139,7 @@ def benchmark(tools, kind, files, mode, k, repeats):
                 hashes = {suffix: digest(Path(str(prefix) + "." + suffix)) for suffix in SUFFIXES}
                 if name not in checked:
                     result = outputs(prefix)
-                    if sum(int(r["total_reads"]) for r in result["stats"]) != 1000000:
+                    if sum(int(r["total_reads"]) for r in result["stats"]) != total:
                         raise ValueError("The expected reads were not processed")
                     if expected is not None and any(compare(expected, result)):
                         raise ValueError("Comparator outputs differ")
@@ -167,7 +176,7 @@ def main():
     parser.add_argument("--upstream", required=True, type=Path)
     parser.add_argument("--repeats", type=int, default=8)
     parser.add_argument("--out", type=Path, default=WORK / "report.json")
-    parser.add_argument("--only", choices=["simulated", "archived"])
+    parser.add_argument("--only", choices=["simulated", "archived", "complete"])
     args = parser.parse_args()
     if sys.platform != "linux":
         parser.error("Linux is required for CPU affinity and peak RSS reporting")
@@ -181,17 +190,22 @@ def main():
     if len(targets) != 87437:
         raise ValueError("Unexpected library size")
     inputs = {}
-    if args.only != "archived":
+    total = 1000000
+    if args.only == "complete":
+        total = json.loads(ARCHIVE.read_bytes())["input_reads"]
+        inputs["complete"] = [public_input(accession, True) for accession in PREFIXES]
+        tools = {name: tools[name] for name in ("release", "upstream")}
+    if args.only in (None, "simulated"):
         simulated = WORK / "simulated.fastq.gz"
         write_reads(simulated, targets, 1000000, SEED)
         inputs["simulated"] = [simulated]
-    if args.only != "simulated":
+    if args.only in (None, "archived"):
         inputs["archived"] = [public_input(accession) for accession in PREFIXES]
     cpu = Path("/proc/cpuinfo").read_text()
     report = {
         "schema": "dotmatch.count-release.v1", "generated": datetime.now(timezone.utc).isoformat(),
         "baseline": BASE, "upstream": UPSTREAM, "seed": SEED, "targets": len(targets),
-        "repeats": args.repeats, "reads_per_workload": 1000000,
+        "repeats": args.repeats, "reads_per_workload": total,
         "cpu": next(item.split(":", 1)[1].strip() for item in cpu.splitlines() if item.startswith("model name")),
         "affinity": sorted(os.sched_getaffinity(0)), "platform": platform.platform(),
         "python": platform.python_version(), "cc": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
@@ -208,7 +222,7 @@ def main():
         modes = ["compat", "count"] if kind == "simulated" else ["compat"]
         for mode in modes:
             for k in (0, 1):
-                report["cases"].append(benchmark(tools, kind, files, mode, k, args.repeats))
+                report["cases"].append(benchmark(tools, kind, files, mode, k, args.repeats, total))
                 args.out.parent.mkdir(parents=True, exist_ok=True)
                 args.out.write_text(json.dumps(report, indent=2) + "\n")
     print(f"Verified {len(report['cases'])} comparisons against all repeats.", flush=True)

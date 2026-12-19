@@ -154,7 +154,7 @@ function Replay({ policy, library, reads, example }: { policy: Policy; library: 
   return (
     <details className={s.examples}>
       <summary>Reproduce on the command line</summary>
-      <p>Save the counts and run details together with {example ? "the three example files from Example inputs" : "your original files"}. In that folder, use DotMatch 0.9.0 or the current source build to check each checksum, rerun all three rules and compare the selected table byte for byte.</p>
+      <p>Save the counts and run details together with {example ? "the three example files from Example inputs" : "your original files"}. Install the <a href="https://github.com/dnncha/dotmatch#try-it-with-no-installation">source build with verification</a>. Run this command in that folder to check each checksum, repeat all three rules and compare the selected table byte for byte.</p>
       {command ? <>
         <pre className={s.command}><code>{command}</code></pre>
         <button type="button" className={s.link} onClick={copy}>Copy command</button>

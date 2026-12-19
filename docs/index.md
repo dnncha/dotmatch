@@ -8,10 +8,14 @@ DotMatch is the guide-counting engine for **CRISPRWorks Count**; see the [CRISPR
 
 For an overview and browser-based tools, visit the [DotMatch website](https://dnncha.github.io/dotmatch/), including the [library collision checker](https://dnncha.github.io/dotmatch/tools/library-safety/), [assignment sensitivity explorer](https://dnncha.github.io/dotmatch/assignment-sensitivity/), and [CRISPR guide-counting overview](https://dnncha.github.io/dotmatch/crispr-guide-counting/).
 
-:::{admonition} Benchmark spotlight: faster one-mismatch counting with identical counts
+[Count FASTQ files in your browser](https://dnncha.github.io/dotmatch/tools/count/) and compare three rules with the same reads. The browser streams local files through the C library compiled to WebAssembly.
+
+[Eight paired runs on one million archived records](benchmarks/count-release.md) found identical counts across 174,874 cells in the guide-counter compatibility workflow. With one difference allowed, DotMatch took 0.628 seconds and 33.5 MiB at the median on the measured Linux host.
+
+:::{admonition} Earlier controlled comparison
 :class: tip
 
-In paired benchmarks on the source checkout, `dotmatch guide-counter count` ran **1.6–5.5× faster with 11.3–14.4× lower peak memory** than unmodified `guide-counter` 0.1.3 on tested one-mismatch workflows, producing identical full guide-by-sample count matrices.
+In paired benchmarks on an earlier checkout, `dotmatch guide-counter count` ran **1.6–5.5× faster with 11.3–14.4× lower peak memory** than unmodified `guide-counter` 0.1.3 on tested one-mismatch workflows, producing identical full guide-by-sample count matrices.
 
 Controlled 100k-read and 1M-read FASTQs, the public 87,437-guide Yusa library, one CPU thread, and five paired repeats define this result. `guide-counter` is faster in the tested exact-mode 1M-read cases; full experimental-screen performance and biological accuracy require separate validation.
 [Explore the graphs, protocol, and raw results](benchmarks/guide_counter/README.md).
@@ -150,6 +154,7 @@ scientific-audit
 benchmarks/README
 benchmarks/hamming_seed_layout/README
 benchmarks/guide_counter/README
+benchmarks/count-release
 methods-and-citation
 packaging
 ```

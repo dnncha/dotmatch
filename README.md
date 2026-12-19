@@ -22,9 +22,10 @@ DotMatch is the guide-counting engine for **CRISPRWorks Count**; see the [CRISPR
 
 Open the [local counter](https://dnncha.github.io/dotmatch/tools/count/) to see which target counts change when you allow one difference. Start with the two included samples or choose your own files. The browser streams FASTQ or FASTQ.gz through a WebAssembly build of the C library. It shows exact matches, unique nearest matches and unique matches within one difference side by side. Files stay on your computer.
 
-Download a count table and its run details. With the current source build, you can reproduce the example in the folder containing those downloads and the three example inputs.
+Download a count table and its run details. Browser verification needs the source build below. The published 0.8.0 package predates this command. In a fresh Python environment with a C compiler and zlib development files, run the following in the folder containing both downloads and the three example inputs.
 
 ```bash
+python3 -m pip install 'dotmatch @ git+https://github.com/dnncha/dotmatch.git@47e43fd4f06f309b23b4e46f24e0f0169ad73957'
 dotmatch verify-counts --run dotmatch-best.json --counts dotmatch-best.tsv \
   --library example.tsv --reads sample_A.fastq sample_B.fastq
 ```
@@ -132,16 +133,25 @@ Feature matrices require upstream cell identifiers and extracted feature windows
 
 ## Benchmarks and reproducibility
 
-> **Benchmark spotlight: faster one-mismatch counting with identical counts**
+[Explore all paired runs](https://dnncha.github.io/dotmatch/#guide-counter-benchmark) · [Read the protocol](https://dotmatch.readthedocs.io/en/latest/benchmarks/count-release.html) · [Download the raw JSON](https://dnncha.github.io/dotmatch/benchmarks/count-v0.9.json)
+
+On a **one-million-record subset** of ERR376998 and ERR376999, DotMatch and guide-counter 0.1.3 produced byte-identical count and extended count files across 87,437 targets and two samples. With one mismatch allowed, median elapsed time was **0.628 s vs 2.614 s** and median peak memory was **33.5 vs 537.5 MiB**. The median of eight paired time ratios was **4.11×** (range 3.51–4.31×). Exact mode measured **1.34×**. These measurements cover the compatibility command on one shared Linux host. Agreement on counts cannot establish biological origin.
+
+The standard one-mismatch `dotmatch count` command took 0.807 s and 39.6 MiB versus 1.184 s and 161.8 MiB for the earlier checkout on a separate one-million-record simulation. Both produced the same table and assignment summary.
+
+<details>
+<summary>Earlier controlled comparison with one or four samples</summary>
+
+In the earlier paired benchmark, `dotmatch guide-counter count` ran **1.6–5.5× faster with 11.3–14.4× lower peak memory** than unmodified `guide-counter` 0.1.3 on tested one-mismatch workflows, producing zero differences in the full guide-by-sample count matrices.
 >
-> In paired benchmarks from the source checkout, `dotmatch guide-counter count` ran **1.6–5.5× faster with 11.3–14.4× lower peak memory** than unmodified `guide-counter` 0.1.3 on tested one-mismatch workflows, producing zero differences in the full guide-by-sample count matrices.
->
-> Measurements used controlled 100k-read and 1M-read FASTQs against the 87,437-guide Yusa library on one CPU thread across five paired repeats. `guide-counter` was faster in the tested exact-mode 1M-read cases, and full experimental-screen performance and biological accuracy require separate validation.
-> [Read the guide-counter comparison, protocol, and raw results](https://dotmatch.readthedocs.io/en/latest/benchmarks/guide_counter/README.html).
+Measurements used controlled 100k-read and 1M-read FASTQs against the 87,437-guide Yusa library on one CPU thread across five paired repeats. `guide-counter` was faster in the tested exact-mode 1M-read cases on that build.
+[Read the guide-counter comparison, protocol, and raw results](https://dotmatch.readthedocs.io/en/latest/benchmarks/guide_counter/README.html).
 
 ![DotMatch versus guide-counter: complete-command throughput in exact and one-mismatch modes](https://raw.githubusercontent.com/dnncha/dotmatch/main/benchmarks/figures/guide_counter_throughput.svg)
 
 ![DotMatch versus guide-counter: peak memory for the same complete commands](https://raw.githubusercontent.com/dnncha/dotmatch/main/benchmarks/figures/guide_counter_memory.svg)
+
+</details>
 
 Additional checked reports and examples:
 
