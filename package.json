@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "tsc --noEmit",
     "check:site": "node scripts/check_site_assets.mjs && npm run test:site",
-    "test:site": "node --experimental-strip-types --test tests/site/*.test.mjs",
+    "test:site": "node scripts/check_browser_engine.mjs && node --experimental-strip-types --test tests/site/*.test.mjs",
     "prebuild": "python3 scripts/build_sensitivity_demo.py --site"
   },
   "repository": {
@@ -22,6 +22,7 @@
     "baseline-browser-mapping": "^2.11.0"
   },
   "dependencies": {
+    "@noble/hashes": "2.5.1",
     "next": "^16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

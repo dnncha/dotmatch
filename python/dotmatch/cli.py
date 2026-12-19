@@ -2283,6 +2283,12 @@ def _dispatch_compare_counts(argv: Sequence[str]) -> int:
     return count_compare.main(argv)
 
 
+def _dispatch_verify_counts(argv: Sequence[str]) -> int:
+    from . import verify_counts
+
+    return verify_counts.main(argv)
+
+
 def _dispatch_evaluation_packet(argv: Sequence[str]) -> int:
     from . import evaluation_packet
 
@@ -2408,6 +2414,15 @@ COMMAND_REGISTRY: tuple[CommandSpec, ...] = (
         manual_label="compare-counts",
         manual_summary="compare raw-count tables without replacing your pipeline",
         handler=_dispatch_compare_counts,
+    ),
+    CommandSpec(
+        name="verify-counts",
+        section="first_run",
+        help_usage="dotmatch verify-counts --help",
+        help_summary=("Replay a local browser count and check its matrix and original files.",),
+        manual_label="verify-counts",
+        manual_summary="verify browser exports by recomputing all three rules",
+        handler=_dispatch_verify_counts,
     ),
     CommandSpec(
         name="evaluation-packet",

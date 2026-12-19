@@ -1,4 +1,3 @@
-/** Exhaustive Hamming-radius-one audit; not the native matcher or a biological error-rate model. */
 export const LIMITS = Object.freeze({ targets: 2000, minLength: 8, maxLength: 32, characters: 400000 });
 export const PARTNER_LIMIT = 16;
 const WITNESS_LIMIT = 12;
@@ -10,7 +9,8 @@ const ID_COLUMN_SET = new Set<string>(ID_COLUMNS);
 const SEQ_COLUMN_SET = new Set<string>(SEQ_COLUMNS);
 const GENE_COLUMN_SET = new Set<string>(GENE_COLUMNS);
 export type Target = { id: string; sequence: string; gene?: string };
-export type ParseOptions = { filename?: string };
+export const COUNT_LIMITS = Object.freeze({ targets: 100000, minLength: 1, maxLength: 32, characters: 16 * 1024 * 1024 });
+export type ParseOptions = { filename?: string; mode?: "count" };
 export type ParsedLibrary = { targets: Target[]; ignoredColumns: string[]; delimiter: "," | "\t" };
 export type Progress = { phase: "indexing" | "reviewing"; completed: number; total: number };
 export type TargetAudit = Target & {
@@ -31,9 +31,10 @@ export type SafetyReport = {
   witnesses: { observation: string; candidate_count: number; target_ids: string[]; ids_truncated: boolean }[];
   witnesses_truncated: boolean; limitations: string[];
 };
-function validatedTargets(input: readonly Target[], lineNumbers?: readonly number[]): Target[] {
+function validatedTargets(input: readonly Target[], lineNumbers?: readonly number[], limits: typeof LIMITS | typeof COUNT_LIMITS = LIMITS): Target[] {
   if (!input.length) throw new Error("Add at least one target sequence.");
-  if (input.length > LIMITS.targets) throw new Error(`This browser audit accepts at most ${LIMITS.targets.toLocaleString("en-US")} targets. Use dotmatch audit for a larger library; do not sample it to claim library-wide safety.`);
+  if (limits === COUNT_LIMITS && input.length > limits.targets) throw new Error("Use dotmatch count on the command line for more than 100,000 targets.");
+  if (input.length > limits.targets) throw new Error(`This browser audit accepts at most ${LIMITS.targets.toLocaleString("en-US")} targets. Use dotmatch audit for a larger library; do not sample it to claim library-wide safety.`);
   const ids = new Set<string>();
   const length = input[0].sequence.length;
   const targets = input.map(({ id, sequence, gene }, index) => {
@@ -47,7 +48,7 @@ function validatedTargets(input: readonly Target[], lineNumbers?: readonly numbe
     if (ids.has(id)) throw new Error(`${line !== undefined ? `Line ${line}: ` : ""}Duplicate target ID: ${id}. Give each row a distinct ID; duplicate sequences may remain for review.`);
     ids.add(id);
     if (!/^[ACGT]+$/.test(sequence)) throw new Error(`${label}: use A, C, G and T only. N and other ambiguity codes are not silently discarded.`);
-    if (sequence.length < LIMITS.minLength || sequence.length > LIMITS.maxLength) throw new Error(`${label}: sequence is ${sequence.length} bases; sequences must be ${LIMITS.minLength}–${LIMITS.maxLength} bases long.`);
+    if (sequence.length < limits.minLength || sequence.length > limits.maxLength) throw new Error(`${label}: sequence is ${sequence.length} bases; sequences must be ${limits.minLength}–${limits.maxLength} bases long.`);
     if (sequence.length !== length) throw new Error(`${label}: sequence length is ${sequence.length}, expected ${length}. All sequences must have the same length for this Hamming audit. Use the native workflow for other matching rules.`);
     if (gene !== undefined && gene.length > 0) {
       if (gene.length > 120 || /[\x00-\x1f\x7f]/.test(gene)) throw new Error(`${label}: gene labels must contain at most 120 characters without control characters.`);
@@ -55,6 +56,7 @@ function validatedTargets(input: readonly Target[], lineNumbers?: readonly numbe
     }
     return { id, sequence };
   });
+  if (limits === COUNT_LIMITS) return targets;
   return targets.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 function detectDelimiter(text: string, filename?: string): "," | "\t" {
@@ -144,7 +146,9 @@ function parseDelimitedRecords(text: string, delimiter: "," | "\t"): { rowNumber
   return rows;
 }
 export function parseLibraryWithMeta(text: string, options?: ParseOptions): ParsedLibrary {
-  if (text.length > LIMITS.characters) throw new Error(`Input exceeds the ${LIMITS.characters.toLocaleString("en-US")}-character browser audit limit. Use dotmatch audit for larger libraries.`);
+  const limits = options?.mode === "count" ? COUNT_LIMITS : LIMITS;
+  if (limits === COUNT_LIMITS && text.length > limits.characters) throw new Error("Use dotmatch count on the command line for libraries over 16 MiB.");
+  if (text.length > limits.characters) throw new Error(`Input exceeds the ${LIMITS.characters.toLocaleString("en-US")}-character browser audit limit. Use dotmatch audit for larger libraries.`);
   const stripped = text.replace(/^\uFEFF/, "");
   const delimiter = detectDelimiter(stripped, options?.filename);
   const records = parseDelimitedRecords(stripped, delimiter);
@@ -235,7 +239,7 @@ export function parseLibraryWithMeta(text: string, options?: ParseOptions): Pars
   for (let idx = startIndex; idx < records.length; idx++) {
     const { rowNumber, cells } = records[idx];
     if (sequenceOnly) {
-      targets.push({ id: `target_${String(targets.length + 1).padStart(4, "0")}`, sequence: cells[0].toUpperCase() });
+      targets.push({ id: `target_${limits === COUNT_LIMITS ? targets.length : String(targets.length + 1).padStart(4, "0")}`, sequence: cells[0].toUpperCase() });
     } else {
       const id = cells[idCol];
       const sequence = cells[seqCol].toUpperCase();
@@ -243,9 +247,10 @@ export function parseLibraryWithMeta(text: string, options?: ParseOptions): Pars
       targets.push(gene ? { id, sequence, gene } : { id, sequence });
     }
     lineNumbers.push(rowNumber);
-    if (targets.length > LIMITS.targets) throw new Error(`Line ${rowNumber}: this browser audit accepts at most ${LIMITS.targets.toLocaleString("en-US")} targets. Use dotmatch audit for the complete library.`);
+    if (limits === COUNT_LIMITS && targets.length > limits.targets) throw new Error("Use dotmatch count on the command line for more than 100,000 targets.");
+    if (targets.length > limits.targets) throw new Error(`Line ${rowNumber}: this browser audit accepts at most ${LIMITS.targets.toLocaleString("en-US")} targets. Use dotmatch audit for the complete library.`);
   }
-  return { targets: validatedTargets(targets, lineNumbers), ignoredColumns, delimiter };
+  return { targets: validatedTargets(targets, lineNumbers, limits), ignoredColumns, delimiter };
 }
 export function parseLibrary(text: string, options?: ParseOptions): Target[] {
   return parseLibraryWithMeta(text, options).targets;
@@ -274,7 +279,6 @@ export function formatTargetsTsv(rows: readonly TargetAudit[]): string {
   }
   return lines.join("\n") + "\n";
 }
-/** Yields progress so browser callers can return control to the event loop. */
 export function* auditLibrary(input: readonly Target[]): Generator<Progress, SafetyReport, unknown> {
   const targets = validatedTargets(input), length = targets[0].sequence.length;
   const groups: { sequence: string; memberIndices: number[] }[] = [];

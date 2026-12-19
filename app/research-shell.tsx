@@ -3,6 +3,7 @@ import { docsUrl, repoUrl, sitePath, conceptDoi } from "./site-metadata";
 import styles from "./research.module.css";
 
 const links = [
+  ["Count reads", sitePath("tools/count")],
   ["CRISPR counting", sitePath("crispr-guide-counting")],
   ["Sensitivity", sitePath("assignment-sensitivity")],
   ["Library checker", sitePath("tools/library-safety")],

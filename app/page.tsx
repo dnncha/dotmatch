@@ -81,26 +81,26 @@ export default function Home() {
               CRISPR guide counting and barcode assignment you can audit
             </h1>
             <p className={styles.lede}>
-              DotMatch matches a fixed window from every FASTQ read against your
-              known target library locally on Linux and macOS. Export
-              MAGeCK-ready count tables or split FASTQs while keeping ambiguous,
-              unmatched, and invalid reads visible.
+              Count reads against a known target library. See which assignments
+              change when you allow one mismatch, then export a MAGeCK-ready
+              count table. Run locally in your browser or on Linux and macOS.
             </p>
             <div className={styles.actions}>
               <a
                 className={styles.primary}
+                href={sitePath("tools/count")}
+              >
+                Count FASTQ reads
+              </a>
+              <a
+                className={styles.secondary}
                 href={sitePath("crispr-guide-counting")}
               >
                 Count CRISPR guides
               </a>
-              <a
-                className={styles.secondary}
-                href={sitePath("tools/library-safety")}
-              >
-                Check a library
-              </a>
             </div>
             <div className={styles.secondaryLinks}>
+              <a className={styles.textLink} href={sitePath("tools/library-safety")}>Check a library</a>
               <a className={styles.textLink} href={sitePath("tools/compare-counts")}>Compare count tables</a>
               <a
                 className={styles.textLink}

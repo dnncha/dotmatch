@@ -169,6 +169,8 @@ def main():
     parser.add_argument("--out", type=Path, default=WORK / "report.json")
     parser.add_argument("--only", choices=["simulated", "archived"])
     args = parser.parse_args()
+    if sys.platform != "linux":
+        parser.error("Linux is required for CPU affinity and peak RSS reporting")
     if args.repeats < 5:
         parser.error("Use at least five measured repeats")
     root = args.upstream.resolve()

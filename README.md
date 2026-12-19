@@ -11,11 +11,25 @@ DotMatch is the guide-counting engine for **CRISPRWorks Count**; see the [CRISPR
 [![Documentation](https://readthedocs.org/projects/dotmatch/badge/?version=latest)](https://dotmatch.readthedocs.io/en/latest/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20541628.svg)](https://doi.org/10.5281/zenodo.20541628)
 
+[Count FASTQ files in your browser](https://dnncha.github.io/dotmatch/tools/count/) ·
 [Count CRISPR guides](https://dnncha.github.io/dotmatch/crispr-guide-counting/) ·
 [Check a library in your browser](https://dnncha.github.io/dotmatch/tools/library-safety/) ·
 [Compare count tables](https://dnncha.github.io/dotmatch/tools/compare-counts/) ·
 [Documentation](https://dotmatch.readthedocs.io/en/latest/) ·
 [Benchmarks and methods](https://dotmatch.readthedocs.io/en/latest/benchmarks/crispr_comparison/README.html)
+
+## Try it with no installation
+
+Open the [local counter](https://dnncha.github.io/dotmatch/tools/count/) to see which target counts change when you allow one difference. Start with the two included samples or choose your own files. The browser streams FASTQ or FASTQ.gz through a WebAssembly build of the C library. It shows exact matches, unique nearest matches and unique matches within one difference side by side. Files stay on your computer.
+
+Download a count table and its run details. With the current source build, you can reproduce the example in the folder containing those downloads and the three example inputs.
+
+```bash
+dotmatch verify-counts --run dotmatch-best.json --counts dotmatch-best.tsv \
+  --library example.tsv --reads sample_A.fastq sample_B.fastq
+```
+
+Verification checks the file hashes, reruns the three rules with the native executable and compares the selected table byte for byte. It checks reproducibility under the recorded settings. It cannot establish the biological origin of a read.
 
 ## Install and verify
 

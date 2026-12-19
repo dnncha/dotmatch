@@ -5,6 +5,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   return [
     "",
     "crispr-guide-counting",
+    "tools/count",
     "tools/library-safety",
     "tools/compare-counts",
     "assignment-sensitivity",
