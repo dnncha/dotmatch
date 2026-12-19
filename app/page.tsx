@@ -26,7 +26,7 @@ const structuredData = {
       name: "DotMatch",
       url: canonicalUrl(),
       description:
-        "CRISPR guide counting and barcode assignment with explicit read outcomes.",
+        "Count CRISPR guides and barcodes from FASTQ in your browser. Compare three matching rules and export MAGeCK-ready counts without uploading files.",
     },
     {
       "@type": "SoftwareApplication",
@@ -78,12 +78,12 @@ export default function Home() {
         <section id="top" className={styles.hero} aria-labelledby="hero-title">
           <div>
             <h1 id="hero-title">
-              CRISPR guide counting and barcode assignment you can audit
+              Count CRISPR guides and barcodes in your browser
             </h1>
             <p className={styles.lede}>
-              Count reads against a known target library. See which assignments
-              change when you allow one mismatch, then export a MAGeCK-ready
-              count table. Run locally in your browser or on Linux and macOS.
+              See which counts change when you allow one mismatch. Compare three
+              matching rules on your FASTQ files, inspect ambiguous reads and
+              download a MAGeCK-ready table. Your files stay on your device.
             </p>
             <div className={styles.actions}>
               <a
@@ -96,7 +96,7 @@ export default function Home() {
                 className={styles.secondary}
                 href={sitePath("crispr-guide-counting")}
               >
-                Count CRISPR guides
+                CRISPR counting guide
               </a>
             </div>
             <div className={styles.secondaryLinks}>
@@ -108,17 +108,12 @@ export default function Home() {
               >
                 Open example report
               </a>
-              <a
-                className={styles.textLink}
-                href={`${docsUrl}tutorials/crispr-count-first-run.html`}
-              >
-                First-run tutorial
-              </a>
+              <a className={styles.textLink} href="#guide-counter-benchmark">See the 1M-read CLI benchmark</a>
             </div>
             <p className={styles.facts}>
-              <span>Apache-2.0</span>
-              <span>Linux and macOS</span>
-              <span>Runs locally (no uploads)</span>
+              <span>Free and open source</span>
+              <span>No installation or signup</span>
+              <span>Example data included</span>
             </p>
           </div>
           <AssignmentDemo />

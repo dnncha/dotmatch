@@ -1,6 +1,10 @@
 # DotMatch
 
-**Known-target DNA read assignment and QC from FASTQ.**
+**Count CRISPR guides and barcodes from FASTQ. See which counts change when you allow one mismatch.**
+
+[Try the two-sample example in your browser](https://dnncha.github.io/dotmatch/tools/count/) or open your own FASTQ files. Compare three matching rules and export MAGeCK-ready counts. Nothing to install, and your files stay on your device.
+
+In a [one-million-read command-line benchmark](https://dnncha.github.io/dotmatch/#guide-counter-benchmark), DotMatch and guide-counter 0.1.3 agreed on all 174,874 count cells. With one mismatch allowed, guide-counter took 4.11× as long at the median across eight paired runs on one Linux host.
 
 DotMatch compares a fixed window from each FASTQ read against a table of expected short DNA sequences: CRISPR guides, inline barcodes, feature tags, primers, or panel targets. It runs locally on Linux and macOS and writes MAGeCK-compatible count tables, split FASTQs, and assignment QC without hiding ambiguous reads.
 
@@ -11,7 +15,6 @@ DotMatch is the guide-counting engine for **CRISPRWorks Count**; see the [CRISPR
 [![Documentation](https://readthedocs.org/projects/dotmatch/badge/?version=latest)](https://dotmatch.readthedocs.io/en/latest/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20541628.svg)](https://doi.org/10.5281/zenodo.20541628)
 
-[Count FASTQ files in your browser](https://dnncha.github.io/dotmatch/tools/count/) ·
 [Count CRISPR guides](https://dnncha.github.io/dotmatch/crispr-guide-counting/) ·
 [Check a library in your browser](https://dnncha.github.io/dotmatch/tools/library-safety/) ·
 [Compare count tables](https://dnncha.github.io/dotmatch/tools/compare-counts/) ·

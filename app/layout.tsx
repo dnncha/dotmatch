@@ -19,8 +19,8 @@ const mono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   ...pageMetadata(
-    "DotMatch: CRISPR guide counting and barcode QC",
-    "Assign FASTQ reads to known CRISPR guides and inline barcodes locally. Export MAGeCK-compatible counts while keeping ambiguous, unmatched, and invalid reads visible.",
+    "Count CRISPR guides and barcodes from FASTQ | DotMatch",
+    "Count FASTQ reads in your browser without uploading files. Compare three matching rules, inspect ambiguous reads and export MAGeCK-ready counts for free.",
   ),
   metadataBase: new URL(canonicalUrl()),
   applicationName: "DotMatch",
