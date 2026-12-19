@@ -1,32 +1,184 @@
-.main{max-width:1020px;margin:auto;padding:clamp(32px,6vw,80px) 5%;overflow-wrap:anywhere}
-.main h1{font-size:clamp(2rem,5vw,3.8rem);line-height:1.08;letter-spacing:-.05em;margin:0}
-.lead{max-width:66ch;font-size:1.15rem;color:var(--muted);margin:18px 0 32px}
-.panel{padding:clamp(16px,3vw,32px);border:1px solid var(--line);border-radius:16px;background:white;box-shadow:var(--shadow-sm)}
-.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.pair label{font-weight:700;font-size:.92rem;min-width:0}
-.pair input,.pair select,.actions button,.pair input::file-selector-button{font:inherit;border:1px solid var(--line-strong);border-radius:8px;min-height:44px;background:white;color:var(--ink);padding:8px 14px}
-.pair input,.pair select{display:block;width:100%;margin-top:8px;font-size:1rem;font-weight:400}
-.pair input[type=file]{padding:10px;background:var(--surface-subtle);border-style:dashed;font-size:.88rem;text-overflow:ellipsis}
-.pair input::file-selector-button{margin-right:12px;cursor:pointer}
-.actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:22px}
-.actions:first-child{margin:0 0 18px;justify-content:space-between}
-.actions h2{margin:0;letter-spacing:-.035em}
-.actions small{color:var(--muted);margin-left:auto}
-.actions button{font-weight:650;font-size:.9rem;cursor:pointer}
-.actions button[type=submit],form.panel .actions button:first-child{background:var(--green);color:white;border-color:var(--green)}
-.actions button:disabled{opacity:.55;cursor:default}
-.actions button:enabled:hover,.pair input::file-selector-button:hover{box-shadow:0 0 0 2px var(--green)}
-.status,.error{font-weight:650;padding:16px;border-left:4px solid currentColor}
-.status,.gain{color:var(--green);background:#e2f5ed}
-.error,.loss{color:var(--red);background:#fff0eb}
-.scroll{overflow:auto;max-height:28rem}
-.scroll table{width:100%;border-spacing:0;text-align:right;font-size:.92rem;font-variant-numeric:tabular-nums}
-.scroll th,.scroll td{padding:12px;white-space:nowrap;border-bottom:1px solid var(--line)}
-.scroll th:first-child{text-align:left}
-.scroll thead th{background:var(--surface-subtle);position:sticky;top:0;color:var(--muted);font-size:.83rem}
-.scroll meter{width:64px;margin-left:12px}
-.help{margin-top:40px;color:var(--muted);max-width:72ch}
-.help h2{color:var(--ink)}
-.help a{text-decoration:underline;color:var(--green)}
-.help pre{overflow:auto;background:var(--surface-subtle);padding:16px}
-@media(max-width:640px){.pair{grid-template-columns:1fr}.actions small{margin:0;width:100%}.scroll td,.scroll th{padding:10px 7px}.scroll table{font-size:.84rem}}
+.main {
+  max-width: 1020px;
+  margin: auto;
+  padding: clamp(32px, 6vw, 80px) 5%;
+  overflow-wrap: anywhere;
+}
+.main h1 {
+  font-size: clamp(2rem, 5vw, 3.8rem);
+  line-height: 1.08;
+  letter-spacing: -0.05em;
+  margin: 0;
+}
+.lead {
+  max-width: 66ch;
+  font-size: 1.15rem;
+  color: var(--muted);
+  margin: 18px 0 32px;
+}
+.panel {
+  padding: clamp(16px, 3vw, 32px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: white;
+  box-shadow: var(--shadow-sm);
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.pair label {
+  font-weight: 700;
+  font-size: 0.92rem;
+  min-width: 0;
+}
+.pair input,
+.pair select,
+.actions button,
+.pair input::file-selector-button {
+  font: inherit;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  min-height: 44px;
+  background: white;
+  color: var(--ink);
+  padding: 8px 14px;
+}
+.pair input,
+.pair select {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  font-size: 1rem;
+  font-weight: 400;
+}
+.pair input[type="file"] {
+  padding: 10px;
+  background: var(--surface-subtle);
+  border-style: dashed;
+  font-size: 0.88rem;
+  text-overflow: ellipsis;
+}
+.pair input::file-selector-button {
+  margin-right: 12px;
+  cursor: pointer;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-top: 22px;
+}
+.actions:first-child {
+  margin: 0 0 18px;
+  justify-content: space-between;
+}
+.actions h2 {
+  margin: 0;
+  letter-spacing: -0.035em;
+}
+.actions small {
+  color: var(--muted);
+  margin-left: auto;
+}
+.actions button {
+  font-weight: 650;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.actions button[type="submit"],
+form.panel .actions button:first-child {
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+.actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.actions button:enabled:hover,
+.pair input::file-selector-button:hover {
+  box-shadow: 0 0 0 2px var(--green);
+}
+.status,
+.error {
+  font-weight: 650;
+  padding: 16px;
+  border-left: 4px solid currentColor;
+}
+.status,
+.gain {
+  color: var(--green);
+  background: #e2f5ed;
+}
+.error,
+.loss {
+  color: var(--red);
+  background: #fff0eb;
+}
+.scroll {
+  overflow: auto;
+  max-height: 28rem;
+}
+.scroll table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: right;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+.scroll th,
+.scroll td {
+  padding: 12px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.scroll th:first-child {
+  text-align: left;
+}
+.scroll thead th {
+  background: var(--surface-subtle);
+  position: sticky;
+  top: 0;
+  color: var(--muted);
+  font-size: 0.83rem;
+}
+.scroll meter {
+  width: 64px;
+  margin-left: 12px;
+}
+.help {
+  margin-top: 40px;
+  color: var(--muted);
+  max-width: 72ch;
+}
+.help h2 {
+  color: var(--ink);
+}
+.help a {
+  text-decoration: underline;
+  color: var(--green);
+}
+.help pre {
+  overflow: auto;
+  background: var(--surface-subtle);
+  padding: 16px;
+}
+@media (max-width: 640px) {
+  .pair {
+    grid-template-columns: 1fr;
+  }
+  .actions small {
+    margin: 0;
+    width: 100%;
+  }
+  .scroll td,
+  .scroll th {
+    padding: 10px 7px;
+  }
+  .scroll table {
+    font-size: 0.84rem;
+  }
+}
