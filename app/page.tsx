@@ -101,6 +101,7 @@ export default function Home() {
               </a>
             </div>
             <div className={styles.secondaryLinks}>
+              <a className={styles.textLink} href={sitePath("tools/compare-counts")}>Compare count tables</a>
               <a
                 className={styles.textLink}
                 href={siteAsset("examples/assignment-review/report.html")}

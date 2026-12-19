@@ -46,6 +46,7 @@ export function ResearchFooter() {
       </p>
       <nav aria-label="Footer navigation">
         <a href={`${repoUrl}/blob/main/LICENSE`}>License</a>
+        <a href={sitePath("tools/compare-counts")}>Compare counts</a>
         <a href={conceptDoi}>Cite DotMatch</a>
         <a href={`${repoUrl}/issues/new/choose`}>Support and feedback</a>
         <a href={`${docsUrl}trust-and-scope.html`}>Methods and limits</a>

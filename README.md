@@ -13,6 +13,7 @@ DotMatch is the guide-counting engine for **CRISPRWorks Count**; see the [CRISPR
 
 [Count CRISPR guides](https://dnncha.github.io/dotmatch/crispr-guide-counting/) ·
 [Check a library in your browser](https://dnncha.github.io/dotmatch/tools/library-safety/) ·
+[Compare count tables](https://dnncha.github.io/dotmatch/tools/compare-counts/) ·
 [Documentation](https://dotmatch.readthedocs.io/en/latest/) ·
 [Benchmarks and methods](https://dotmatch.readthedocs.io/en/latest/benchmarks/crispr_comparison/README.html)
 
