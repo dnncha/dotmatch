@@ -28,6 +28,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <zlib.h>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 #ifndef DOTMATCH_VERSION
 #define DOTMATCH_VERSION "0.1.8"
@@ -62,7 +65,7 @@ static size_t get_cpu_count(void) {
     long n = 1;
     n = sysconf(_SC_NPROCESSORS_ONLN);
     if (n < 1) n = 1;
-    if ((size_t)n > 1024) n = 1024; /* cap for thread pools in this tool */
+    if ((size_t)n > 1024) n = 1024;
     return (size_t)n;
 }
 
@@ -906,6 +909,20 @@ static int fastq_store_record_id(fastq_reader *reader, const char *header, size_
 }
 
 static int fastq_all_printable_no_space(const char *s, size_t len) {
+#if defined(__SSE2__)
+    if (len >= 16) {
+        __m128i errors = _mm_setzero_si128();
+        size_t pos = 0;
+        for (;;) {
+            __m128i bytes = _mm_loadu_si128((const __m128i *)(const void *)(s + pos));
+            errors = _mm_or_si128(errors, _mm_or_si128(_mm_cmplt_epi8(bytes, _mm_set1_epi8(33)),
+                                                       _mm_cmpgt_epi8(bytes, _mm_set1_epi8(126))));
+            if (pos == len - 16) break;
+            pos = pos + 16 > len - 16 ? len - 16 : pos + 16;
+        }
+        return _mm_movemask_epi8(errors) == 0;
+    }
+#endif
     unsigned int invalid = 0;
     for (size_t i = 0; i < len; ++i) {
         unsigned char c = (unsigned char)s[i];
@@ -1064,12 +1081,6 @@ static void fastq_read_id(const char *header, char *out, size_t out_cap) {
     out[n] = '\0';
 }
 
-/*
- * Paired FASTQ files commonly use either a shared Illumina identifier followed
- * by a read-number field, or a terminal /1 and /2 suffix. Compare the stable
- * identifier in both forms while retaining fastq_read_id behavior for
- * single-read commands.
- */
 static char fastq_pair_read_id(const char *header, char *out, size_t out_cap) {
     fastq_read_id(header, out, out_cap);
     size_t n = strlen(out);
@@ -1513,7 +1524,21 @@ typedef struct hamming_seed_entry {
     unsigned char seed_id;
 } hamming_seed_entry;
 
+typedef struct compact_bucket {
+    uint32_t tail;
+    uint32_t row;
+} compact_bucket;
+
+typedef struct compact_dictionary {
+    compact_bucket *low;
+    compact_bucket *high;
+    compact_bucket *spill;
+    uint32_t mask;
+    unsigned int shift;
+} compact_dictionary;
+
 typedef struct hamming_lookup {
+    compact_dictionary compact;
     hamming_lookup_entry *exact;
     hamming_lookup_entry *mismatch;
     hamming_seed_entry *seeds;
@@ -1547,6 +1572,7 @@ typedef struct levenshtein1_lookup {
 static const char *hamming_lookup_kind(const hamming_lookup *lookup) {
     if (lookup == NULL || !lookup->ready) return "query";
     if (lookup->mismatch != NULL && lookup->mismatch_cap != 0) return "precompute";
+    if (lookup->compact.high != NULL) return "compact";
     if (lookup->seed_ready) return "seed";
     return "exact";
 }
@@ -1595,19 +1621,35 @@ static int hamming_code_distance_local(uint64_t a, uint64_t b, size_t len) {
 #endif
 }
 
-/* Values are encoded plus one so every other byte has the invalid value zero.
- * This avoids a branch cascade for each base in guide lookup and offset scans. */
 static const unsigned char acgt_code_values[256] = {['A'] = 1, ['C'] = 2, ['G'] = 3, ['T'] = 4};
 static const unsigned char acgt_fold_code_values[256] = {
     ['A'] = 1, ['a'] = 1, ['C'] = 2, ['c'] = 2, ['G'] = 3, ['g'] = 3, ['T'] = 4, ['t'] = 4
 };
 
-static int dna2_code_local(const char *s, size_t len, uint64_t *code_out) {
+static inline int dna2_pack(const char *s, size_t len, uint64_t *code_out, int fold) {
     if (s == NULL && len != 0) return 0;
     if (len > 32) return 0;
     uint64_t code = 0;
-    for (size_t i = 0; i < len; ++i) {
-        uint64_t value = acgt_code_values[(unsigned char)s[i]];
+    size_t i = 0;
+#if defined(__SSE2__)
+    if (len >= 16) {
+        __m128i bytes = _mm_loadu_si128((const __m128i *)(const void *)s);
+        if (fold) bytes = _mm_and_si128(bytes, _mm_set1_epi8(-33));
+        __m128i a = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('A'));
+        __m128i c = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('C'));
+        __m128i g = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('G'));
+        __m128i t = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('T'));
+        __m128i lo = _mm_or_si128(c, t);
+        __m128i hi = _mm_or_si128(g, t);
+        if (_mm_movemask_epi8(_mm_or_si128(_mm_or_si128(a, c), hi)) != 65535) return 0;
+        code = (uint64_t)_mm_movemask_epi8(_mm_unpacklo_epi8(lo, hi)) |
+               ((uint64_t)_mm_movemask_epi8(_mm_unpackhi_epi8(lo, hi)) << 16);
+        i = 16;
+    }
+#endif
+    const unsigned char *values = fold ? acgt_fold_code_values : acgt_code_values;
+    for (; i < len; ++i) {
+        uint64_t value = values[(unsigned char)s[i]];
         if (value == 0) return 0;
         code |= (value - 1) << (2 * i);
     }
@@ -1615,17 +1657,12 @@ static int dna2_code_local(const char *s, size_t len, uint64_t *code_out) {
     return 1;
 }
 
+static int dna2_code_local(const char *s, size_t len, uint64_t *code_out) {
+    return dna2_pack(s, len, code_out, 0);
+}
+
 static int dna2_code_local_fold(const char *s, size_t len, uint64_t *code_out) {
-    if (s == NULL && len != 0) return 0;
-    if (len > 32) return 0;
-    uint64_t code = 0;
-    for (size_t i = 0; i < len; ++i) {
-        uint64_t value = acgt_fold_code_values[(unsigned char)s[i]];
-        if (value == 0) return 0;
-        code |= (value - 1) << (2 * i);
-    }
-    *code_out = code;
-    return 1;
+    return dna2_pack(s, len, code_out, 1);
 }
 
 static inline int dna2_base_fold_value(char c, uint64_t *value_out) {
@@ -1841,20 +1878,9 @@ static void free_hamming_lookup(hamming_lookup *lookup) {
     free(lookup->seed_heads);
     free(lookup->exact_bits);
     free(lookup->seed_bits);
-    lookup->exact = NULL;
-    lookup->mismatch = NULL;
-    lookup->seeds = NULL;
-    lookup->seed_heads = NULL;
-    lookup->exact_bits = NULL;
-    lookup->seed_bits = NULL;
-    lookup->exact_cap = 0;
-    lookup->mismatch_cap = 0;
-    lookup->seed_hash_cap = 0;
-    lookup->n_seeds = 0;
-    lookup->target_len = 0;
-    lookup->seed0_len = 0;
-    lookup->ready = 0;
-    lookup->seed_ready = 0;
+    free(lookup->compact.low);
+    free(lookup->compact.spill);
+    memset(lookup, 0, sizeof(*lookup));
 }
 
 static void free_levenshtein1_lookup(levenshtein1_lookup *lookup) {
@@ -1971,8 +1997,6 @@ static int build_hamming_lookup(const seq_table *targets, size_t target_len, ham
     }
 
     size_t exact_need = targets->count * 2 + 16;
-    /* Tuned *3 (not *4) since exactly 3 mutations per position; smaller mismatch table
-       improves cache residency for hamming_lookup precompute k=1 guide/barcode counting. */
     size_t mismatch_need = targets->count * target_len * 3 + 16;
     lookup->exact_cap = next_pow2_local(exact_need);
     lookup->mismatch_cap = next_pow2_local(mismatch_need);
@@ -2047,6 +2071,143 @@ static int build_hamming_exact_lookup(const seq_table *targets, size_t target_le
     }
     lookup->ready = 1;
     return 0;
+}
+
+#define COMPACT_RANGE UINT32_C(0x80000000)
+
+static int compact_dictionary_build(const seq_table *targets, size_t length, int k, hamming_lookup *lookup) {
+    if (length < 2 || length > 20 || targets->count >= COMPACT_RANGE / 2) return 0;
+    unsigned int shift = (unsigned int)(length / 2) * 2;
+    if (k == 0) {
+        while (shift > 2 && ((size_t)1 << shift) > targets->count * 4 &&
+               2 * length - shift < 32) shift -= 2;
+    }
+    size_t low_count = (size_t)1 << shift;
+    size_t high_count = k == 1 ? (size_t)1 << (2 * length - shift) : 0;
+    size_t capacity = low_count + high_count;
+    if (capacity > 32 * targets->count || targets->count > low_count * 8) return 0;
+    compact_bucket *table = calloc(capacity, sizeof(*table));
+    if (table == NULL) return 0;
+    uint32_t mask = (uint32_t)(low_count - 1);
+    size_t extra = 0;
+    for (size_t i = 0; i < targets->count; ++i) {
+        uint64_t code = 0;
+        if (targets->records[i].len != length || !dna2_code_local(targets->records[i].seq, length, &code)) {
+            free(table);
+            return 0;
+        }
+        uint32_t lo = (uint32_t)code & mask, hi = (uint32_t)(code >> shift);
+        size_t keys[2] = {lo, low_count + hi};
+        for (int j = 0; j <= k; ++j) {
+            compact_bucket *bucket = &table[keys[j]];
+            if (++bucket->row > 64) {
+                free(table);
+                return 0;
+            }
+            if (bucket->row == 2) extra += 2;
+            if (bucket->row > 2) ++extra;
+        }
+    }
+    compact_bucket *spill = extra ? calloc(extra, sizeof(*spill)) : NULL;
+    if (extra && !spill) {
+        free(table);
+        return 0;
+    }
+    uint32_t cursor = 0;
+    for (size_t i = 0; i < capacity; ++i) {
+        if (table[i].row <= 1) {
+            table[i].row = 0;
+        } else {
+            uint32_t n = table[i].row;
+            table[i].row = COMPACT_RANGE;
+            table[i].tail = cursor;
+            cursor += n;
+        }
+    }
+    for (size_t i = 0; i < targets->count; ++i) {
+        uint64_t code = 0;
+        dna2_code_local(targets->records[i].seq, length, &code);
+        uint32_t lo = (uint32_t)code & mask, hi = (uint32_t)(code >> shift);
+        size_t keys[2] = {lo, low_count + hi};
+        for (int j = 0; j <= k; ++j) {
+            compact_bucket *bucket = &table[keys[j]];
+            compact_bucket record = {j == 0 ? hi : lo, (uint32_t)i + 1};
+            if (bucket->row & COMPACT_RANGE) {
+                compact_bucket *list = spill + bucket->tail;
+                uint32_t used = bucket->row & ~COMPACT_RANGE;
+                for (uint32_t n = 0; n < used; ++n) {
+                    if (list[n].tail == record.tail) {
+                        free(spill);
+                        free(table);
+                        return 0;
+                    }
+                }
+                list[used] = record;
+                ++bucket->row;
+            } else {
+                *bucket = record;
+            }
+        }
+    }
+    lookup->compact = (compact_dictionary){table, k ? table + low_count : NULL, spill, mask, shift};
+    lookup->ready = 1;
+    lookup->target_len = length;
+    return 1;
+}
+
+enum { COMPACT_TIE = -2, COMPACT_NONE = -1 };
+
+typedef struct compact_matches {
+    int exact;
+    int near;
+    unsigned int examined;
+} compact_matches;
+
+static inline int compact_union(int a, int b) {
+    if (a == COMPACT_NONE) return b;
+    if (b == COMPACT_NONE || a == b) return a;
+    return COMPACT_TIE;
+}
+
+static inline int compact_exact(const compact_dictionary *dict, uint64_t code) {
+    uint32_t hi = (uint32_t)(code >> dict->shift);
+    compact_bucket first = dict->low[(uint32_t)code & dict->mask];
+    if (!(first.row & COMPACT_RANGE)) return first.tail == hi ? (int)first.row - 1 : COMPACT_NONE;
+    const compact_bucket *list = dict->spill + first.tail;
+    for (uint32_t j = 0; j < (first.row & ~COMPACT_RANGE); ++j) {
+        if (list[j].tail == hi) return (int)list[j].row - 1;
+    }
+    return COMPACT_NONE;
+}
+
+static inline compact_matches compact_search(const compact_dictionary *dict, uint64_t code, int radius) {
+    uint32_t lo = (uint32_t)code & dict->mask, hi = (uint32_t)(code >> dict->shift);
+    compact_bucket buckets[2] = {dict->low[lo], dict->high[hi]};
+    compact_matches result = {COMPACT_NONE, COMPACT_NONE, 0};
+    if (!(buckets[0].row | buckets[1].row)) return result;
+    for (int part = 0; part < 2; ++part) {
+        const compact_bucket *list = &buckets[part];
+        if (!list->row) continue;
+        uint32_t n = 1;
+        if (list->row & COMPACT_RANGE) {
+            n = list->row & ~COMPACT_RANGE;
+            list = dict->spill + list->tail;
+        }
+        uint32_t query = part ? lo : hi;
+        for (uint32_t j = 0; j < n; ++j) {
+            ++result.examined;
+            uint32_t diff = list[j].tail ^ query;
+            int row = (int)list[j].row - 1;
+            if (!diff) {
+                result.exact = row;
+                if (!radius) return result;
+                continue;
+            }
+            diff = (diff | (diff >> 1)) & UINT32_C(0x55555555);
+            if ((diff & (diff - 1)) == 0) result.near = compact_union(result.near, row);
+        }
+    }
+    return result;
 }
 
 static int build_hamming_seed_lookup(const seq_table *targets, size_t target_len, hamming_lookup *lookup) {
@@ -3441,11 +3602,6 @@ static void free_seq_buffer(seq_buffer *buffer) {
     buffer->fixed_active = 0;
 }
 
-/* reset_seq_buffer reclaims per-sequence mallocs (for variable-length batches) but
- * retains the items/lens arrays and fixed block (when active for uniform lengths)
- * so subsequent batches reuse the same allocations without per-batch malloc/free.
- * This is used in the high-throughput batched reader paths for large FASTQ.
- */
 static void reset_seq_buffer(seq_buffer *buffer) {
     if (buffer == NULL) return;
     for (size_t i = 0; i < buffer->count; ++i) {
@@ -3457,7 +3613,6 @@ static void reset_seq_buffer(seq_buffer *buffer) {
         buffer->fixed_len = 0;
         buffer->fixed_cap = 0;
     }
-    /* keep items/lens (and fixed block + active if still set) and cap for reuse */
     buffer->count = 0;
 }
 
@@ -3686,29 +3841,18 @@ static void direct_hamming_visit_seed(const count_sample_job *job, unsigned char
     }
 }
 
-/* guide-counter counts each selected window independently, using strict
- * uppercase ACGT and preferring exact hits over unique distance-one hits. */
-static int guide_counter_lookup_target(const hamming_lookup *lookup, uint64_t code, int k,
-                                       count_stats *stats, int *distance) {
-    const hamming_lookup_entry *entry = hamming_lookup_find_exact(lookup, code);
-    if (entry != NULL) {
-        if (stats != NULL) {
-            stats->candidates_considered += (unsigned long long)entry->match_count;
-            stats->candidates_verified += (unsigned long long)entry->match_count;
-        }
-        *distance = 0;
-        return entry->match_count == 1 ? entry->target_index : -1;
+static int guide_counter_lookup_target(const hamming_lookup *lookup, uint64_t code, int k) {
+    if (lookup->compact.low) {
+        if (k == 0) return compact_exact(&lookup->compact, code);
+        compact_matches hits = compact_search(&lookup->compact, code, 0);
+        return hits.exact >= 0 ? hits.exact : (hits.near >= 0 ? hits.near : -1);
     }
+    const hamming_lookup_entry *entry = hamming_lookup_find_exact(lookup, code);
+    if (entry != NULL) return entry->match_count == 1 ? entry->target_index : -1;
     if (k == 0) return -1;
-    *distance = 1;
     if (!lookup->seed_ready) {
         entry = hamming_lookup_find(lookup->mismatch, lookup->mismatch_cap, code);
-        if (entry == NULL) return -1;
-        if (stats != NULL) {
-            stats->candidates_considered += (unsigned long long)entry->match_count;
-            stats->candidates_verified += (unsigned long long)entry->match_count;
-        }
-        return entry->match_count == 1 ? entry->target_index : -1;
+        return entry && entry->match_count == 1 ? entry->target_index : -1;
     }
     int target = -1, ambiguous = 0;
     for (unsigned char seed_id = 0; seed_id < 2; ++seed_id) {
@@ -3721,10 +3865,6 @@ static int guide_counter_lookup_target(const hamming_lookup *lookup, uint64_t co
             const hamming_seed_entry *candidate = &lookup->seeds[e];
             if (candidate->seed_id != seed_id ||
                 code_segment_local(candidate->target_code, start, len) != seed) continue;
-            if (stats != NULL) {
-                ++stats->candidates_considered;
-                ++stats->candidates_verified;
-            }
             if (hamming_code_distance_local(code, candidate->target_code, lookup->target_len) > 1) continue;
             direct_hamming_record_hit(candidate->target_index, 1, &target, &ambiguous);
             if (ambiguous) return -1;
@@ -3743,70 +3883,34 @@ static int selected_offsets_are_sorted(const offset_list *offsets) {
 
 static int guide_counter_count_seq(count_sample_job *job, const char *seq, size_t seq_len) {
     ++job->stats->total;
-    count_progress_tick(job->progress);
-    int mapped = 0;
-    if (job->selected_offsets != NULL && job->selected_offsets->count != 0) {
-        size_t n_offsets = job->selected_offsets->count;
-        size_t target_len = job->target_len;
-        if (n_offsets > 1 && target_len > 0 && target_len <= 32 &&
-            selected_offsets_are_sorted(job->selected_offsets)) {
-            size_t first_off = job->selected_offsets->items[0];
-            size_t last_off = job->selected_offsets->items[n_offsets - 1];
-            if (first_off <= seq_len && target_len <= seq_len - first_off &&
-                last_off - first_off < target_len * n_offsets) {
-                size_t end_p = last_off + target_len;
-                if (end_p > seq_len) end_p = seq_len;
-                uint64_t code = 0;
-                size_t valid_run = 0;
-                uint64_t mask = target_len == 32 ? UINT64_MAX : (1ULL << (2 * target_len)) - 1ULL;
-                size_t oi = 0;
-                for (size_t p = first_off; p < end_p; ++p) {
-                    uint64_t value = acgt_code_values[(unsigned char)seq[p]];
-                    if (value == 0) {
-                        code = 0;
-                        valid_run = 0;
-                    } else {
-                        code = ((code >> 2) | ((value - 1) << (2 * (target_len - 1)))) & mask;
-                        ++valid_run;
-                    }
-                    if (p + 1 < target_len) continue;
-                    size_t offset = p + 1 - target_len;
-                    while (oi < n_offsets && job->selected_offsets->items[oi] < offset) ++oi;
-                    if (oi >= n_offsets) break;
-                    if (job->selected_offsets->items[oi] != offset) continue;
-                    ++oi;
-                    if (valid_run < target_len) continue;
-                    int distance = 0;
-                    int target = guide_counter_lookup_target(job->hlookup, code, job->k, job->stats, &distance);
-                    if (target < 0) continue;
-                    size_t slot = (job->sample_index * job->targets->count + (size_t)target) * 5 + (size_t)distance;
-                    if (increment_count_slot(job, slot) != 0) return -1;
-                    ++job->stats->unique;
-                    if (distance == 0) ++job->stats->exact;
-                    else ++job->stats->corrected;
-                    mapped = 1;
+    const offset_list *offsets = job->selected_offsets;
+    const size_t width = job->target_len;
+    if (!offsets || !offsets->count || width > seq_len) return 0;
+    unsigned long long *counts = job->counts + job->sample_index * job->targets->count;
+    uint64_t code = 0;
+    size_t previous = SIZE_MAX;
+    for (size_t i = 0; i < offsets->count; ++i) {
+        size_t off = offsets->items[i];
+        if (off > seq_len - width) break;
+        if (previous != SIZE_MAX && off > previous && off - previous < width) {
+            while (previous < off) {
+                uint64_t value = acgt_code_values[(unsigned char)seq[previous + width]];
+                if (!value) {
+                    previous = SIZE_MAX;
+                    break;
                 }
-                if (!mapped) ++job->stats->unmatched;
-                return 0;
+                code = (code >> 2) | ((value - 1) << (2 * (width - 1)));
+                ++previous;
             }
         }
-        for (size_t i = 0; i < n_offsets; ++i) {
-            size_t offset = job->selected_offsets->items[i];
-            if (offset > seq_len || target_len > seq_len - offset) continue;
-            uint64_t code = 0;
-            if (!dna2_code_local(seq + offset, target_len, &code)) continue;
-            int distance = 0;
-            int target = guide_counter_lookup_target(job->hlookup, code, job->k, job->stats, &distance);
-            if (target < 0) continue;
-            size_t slot = (job->sample_index * job->targets->count + (size_t)target) * 5 + (size_t)distance;
-            if (increment_count_slot(job, slot) != 0) return -1;
-            ++job->stats->unique;
-            if (distance == 0) ++job->stats->exact;
-            else ++job->stats->corrected;
-            mapped = 1;
+        if (previous != off && !dna2_code_local(seq + off, width, &code)) {
+            previous = SIZE_MAX;
+            continue;
         }
+        previous = off;
+        int target = guide_counter_lookup_target(job->hlookup, code, job->k);
+        if (target >= 0) ++counts[target];
     }
-    if (!mapped) ++job->stats->unmatched;
     return 0;
 }
 
@@ -4235,20 +4339,69 @@ static int direct_hamming_count_seq_anchored(count_sample_job *job, const char *
     return 0;
 }
 
+static int compact_count_seq(count_sample_job *job, const char *seq, size_t seq_len) {
+    const compact_dictionary *dict = &job->hlookup->compact;
+    size_t width = job->hlookup->target_len;
+    size_t n = job->selected_offsets && job->selected_offsets->count ? job->selected_offsets->count : 1;
+    int radius = job->assignment_policy == AMBIGUITY_POLICY_RADIUS;
+    int exact = COMPACT_NONE, near = COMPACT_NONE, saw_window = 0;
+    unsigned long long examined = 0;
+    for (size_t i = 0; i < n; ++i) {
+        size_t offset = selected_offset_at(job->selected_offsets, job->target_start, i);
+        if (offset > seq_len || width > seq_len - offset) continue;
+        saw_window = 1;
+        const char *window = seq + offset;
+        uint64_t code = 0;
+        if (dna2_code_local_fold(window, width, &code)) {
+            if (!dict->high || (!radius && exact >= 0)) {
+                int row = compact_exact(dict, code);
+                examined += row >= 0;
+                exact = compact_union(exact, row);
+            } else {
+                compact_matches hits = compact_search(dict, code, radius);
+                examined += hits.examined;
+                exact = compact_union(exact, hits.exact);
+                near = compact_union(near, hits.near);
+            }
+        } else if (dict->high && (radius || exact == COMPACT_NONE)) {
+            size_t bad = width;
+            for (size_t j = 0; j < width; ++j) {
+                uint64_t value = acgt_fold_code_values[(unsigned char)window[j]];
+                if (value) code |= (value - 1) << (2 * j);
+                else if (bad == width) bad = j;
+                else {
+                    bad = width;
+                    break;
+                }
+            }
+            if (bad == width) continue;
+            for (uint64_t b = 0; b < 4; ++b) {
+                int row = compact_exact(dict, code | (b << (2 * bad)));
+                examined += row >= 0;
+                near = compact_union(near, row);
+            }
+        }
+        if (exact == COMPACT_TIE || (radius && compact_union(exact, near) == COMPACT_TIE)) break;
+    }
+    job->stats->candidates_considered += examined;
+    job->stats->candidates_verified += examined;
+    int row = radius || exact == COMPACT_NONE ? compact_union(exact, near) : exact;
+    int status = row >= 0 ? QDALN_MATCH_UNIQUE : row == COMPACT_TIE ? QDALN_MATCH_AMBIGUOUS :
+                 saw_window ? QDALN_MATCH_NONE : QDALN_MATCH_INVALID;
+    qdaln_match_result result = {row, exact >= 0 ? 0 : 1, -1, row >= 0, status};
+    return direct_hamming_apply_match_result(job, result, saw_window);
+}
+
 static int direct_hamming_count_seq(count_sample_job *job, const char *seq, size_t seq_len) {
     if (job->hlookup == NULL || !job->hlookup->ready) return 0;
     if (job->hlookup->guide_counter_compatible) return guide_counter_count_seq(job, seq, seq_len);
     if (job->anchors.enabled) return direct_hamming_count_seq_anchored(job, seq, seq_len);
     ++job->stats->total;
     count_progress_tick(job->progress);
+    if (job->hlookup->compact.low) return compact_count_seq(job, seq, seq_len);
 
     size_t n_offsets = job->selected_offsets == NULL || job->selected_offsets->count == 0
             ? 1 : job->selected_offsets->count;
-    /* The single-offset shortcut returns an exact hit before collecting its
-     * one-mismatch neighbours. That is valid for best-distance semantics, but
-     * radius semantics must retain every compatible target so an exact hit
-     * plus a distance-one hit remains ambiguous. Route that case through the
-     * merge path below. */
     if (n_offsets == 1 && !(job->k == 1 && job->assignment_policy == AMBIGUITY_POLICY_RADIUS)) {
         size_t offset = job->selected_offsets == NULL || job->selected_offsets->count == 0
                 ? job->target_start : job->selected_offsets->items[0];
@@ -4707,13 +4860,21 @@ static int process_direct_hamming_buffer(count_sample_job *job, const seq_buffer
     return rc;
 }
 
+typedef struct offset_hit {
+    unsigned int target;
+    unsigned int offset_index;
+} offset_hit;
+
+typedef struct offset_hits {
+    offset_hit *items;
+    size_t count;
+} offset_hits;
+
 static void score_offsets_for_seq(const hamming_lookup *lookup, const char *seq, size_t seq_len,
                                   size_t target_start, size_t target_len, size_t range,
-                                  unsigned long long *scores) {
+                                  unsigned long long *scores, offset_hits *hits) {
     if (lookup == NULL || !lookup->ready || lookup->target_len != target_len) return;
-    if (lookup->guide_counter_compatible) {
-        /* Roll through only the slice covering [lower .. target_start + range + target_len).
-         * A non-ACGT byte invalidates every window containing it. */
+    if (lookup->guide_counter_compatible || lookup->compact.low) {
         size_t lower = target_start > range ? target_start - range : 0;
         if (lower >= seq_len || target_len > seq_len - lower) return;
         size_t end_p = target_start + range + target_len;
@@ -4721,17 +4882,22 @@ static void score_offsets_for_seq(const hamming_lookup *lookup, const char *seq,
         uint64_t code = 0;
         size_t valid_run = 0;
         uint64_t mask = target_len == 32 ? UINT64_MAX : (1ULL << (2 * target_len)) - 1ULL;
-        int k = lookup->seed_ready || lookup->mismatch_cap != 0 ? 1 : 0;
+        int k = lookup->guide_counter_compatible &&
+                (lookup->compact.high || lookup->seed_ready || lookup->mismatch_cap != 0);
+        const unsigned char *values = lookup->guide_counter_compatible ? acgt_code_values : acgt_fold_code_values;
         for (size_t p = lower; p < end_p; ++p) {
-            uint64_t value = acgt_code_values[(unsigned char)seq[p]];
+            uint64_t value = values[(unsigned char)seq[p]];
             if (value == 0) { code = 0; valid_run = 0; continue; }
             code = ((code >> 2) | ((value - 1) << (2 * (target_len - 1)))) & mask;
             ++valid_run;
             if (valid_run < target_len) continue;
             size_t offset = p + 1 - target_len;
             size_t oi = range + offset - target_start;
-            int distance = 0;
-            if (guide_counter_lookup_target(lookup, code, k, NULL, &distance) >= 0) ++scores[oi];
+            int match = guide_counter_lookup_target(lookup, code, k);
+            if (match >= 0) {
+                ++scores[oi];
+                if (hits) hits->items[hits->count++] = (offset_hit){(unsigned int)match, (unsigned int)oi};
+            }
         }
         return;
     }
@@ -5060,7 +5226,11 @@ static int count_sample_worker_direct_hamming(count_sample_job *job) {
             return 1;
         }
         seq_buffer buffered = {0};
-        if (reserve_seq_buffer(&buffered, job->auto_offset_sample < 1048576 ? job->auto_offset_sample : 1048576) != 0) {
+        size_t capacity = job->auto_offset_sample < 524288 ? 2 * job->auto_offset_sample : 1048576;
+        offset_hits hits = {0};
+        if (job->hlookup->guide_counter_compatible) {
+            hits.items = malloc_array(capacity + n_offsets, sizeof(*hits.items));
+        } else if (reserve_seq_buffer(&buffered, job->auto_offset_sample < 131072 ? job->auto_offset_sample : 131072)) {
             free_seq_buffer(&buffered);
             free(scores);
             fastq_reader_close(&reader);
@@ -5070,13 +5240,14 @@ static int count_sample_worker_direct_hamming(count_sample_job *job) {
         size_t seq_len = 0;
         while (checked < job->auto_offset_sample &&
                (got = fastq_read_sequence_view(&reader, seq, sizeof(seq), &seq_view, &seq_len)) == 1) {
+            offset_hits *capture = hits.items && hits.count <= capacity ? &hits : NULL;
             score_offsets_for_seq(job->hlookup, seq_view, seq_len, job->target_start, job->target_len,
-                                  job->auto_offset, scores);
-            if (push_seq_buffer(&buffered, seq_view, seq_len) != 0) {
-                free_seq_buffer(&buffered);
-                free(scores);
-                fastq_reader_close(&reader);
-                return 1;
+                                  job->auto_offset, scores, capture);
+            if (capture) {
+                ++job->stats->total;
+            } else if (push_seq_buffer(&buffered, seq_view, seq_len) != 0) {
+                got = -1;
+                break;
             }
             ++checked;
         }
@@ -5085,19 +5256,27 @@ static int count_sample_worker_direct_hamming(count_sample_job *job) {
                                                job->offset_min_fraction, job->selected_offsets)
                 : select_offsets_from_scores(job->target_start, job->auto_offset, scores, checked, job->offsets_mode,
                                              job->offset_min_fraction, job->selected_offsets);
-        if (got < 0 || selection_rc != 0) {
-            free_seq_buffer(&buffered);
-            free(scores);
-            fastq_reader_close(&reader);
-            return 1;
+        if (hits.count && selection_rc == 0 && got >= 0) {
+            memset(scores, 0, n_offsets * sizeof(*scores));
+            for (size_t i = 0; i < job->selected_offsets->count; ++i) {
+                size_t offset = job->selected_offsets->items[i];
+                scores[job->auto_offset + offset - job->target_start] = 1;
+            }
+            unsigned long long *counts = job->counts + job->sample_index * job->targets->count;
+            for (size_t i = 0; i < hits.count; ++i) {
+                offset_hit hit = hits.items[i];
+                counts[hit.target] += scores[hit.offset_index];
+            }
         }
+        free(hits.items);
         free(scores);
-        if (process_direct_hamming_buffer(job, &buffered) != 0) {
-            free_seq_buffer(&buffered);
+        int failed = got < 0 || selection_rc != 0 ||
+                     (buffered.count && process_direct_hamming_buffer(job, &buffered) != 0);
+        free_seq_buffer(&buffered);
+        if (failed) {
             fastq_reader_close(&reader);
             return 1;
         }
-        free_seq_buffer(&buffered);
     }
 
     size_t seq_len = 0;
@@ -5916,7 +6095,7 @@ static int detect_offsets(const qdaln_index *index, const hamming_lookup *exact_
     while (checked < sample_limit &&
            (got = fastq_read_record_len(&reader, header, seq, plus, qual, sizeof(header), &seq_len)) == 1) {
         if (exact_lookup != NULL && exact_lookup->ready && exact_lookup->target_len == target_len) {
-            score_offsets_for_seq(exact_lookup, seq, seq_len, target_start, target_len, range, scores);
+            score_offsets_for_seq(exact_lookup, seq, seq_len, target_start, target_len, range, scores, NULL);
         } else {
             for (size_t oi = 0; oi < n_offsets; ++oi) {
                 long delta = (long)oi - (long)range;
@@ -6337,7 +6516,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     if (threads == 0) {
         size_t auto_t = get_cpu_count();
         if (auto_t > 1 && (assignments_path != NULL || ambiguous_path != NULL || unmatched_path != NULL)) {
-            threads = 1; /* fall back for safe ordered diagnostic outputs */
+            threads = 1;
         } else {
             threads = auto_t;
         }
@@ -6434,12 +6613,16 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
                  (hamming_strategy == HAMMING_INDEX_AUTO && auto_offset != 0 &&
                   offsets_mode == OFFSET_MODE_MULTI));
         int lookup_rc = 0;
-        if (k == 0) {
-            lookup_rc = build_hamming_exact_lookup(active_targets, target_len, &hlookup);
-        } else if (use_mismatch_precompute_now) {
-            lookup_rc = build_hamming_lookup(active_targets, target_len, &hlookup);
-        } else {
-            lookup_rc = build_hamming_seed_lookup(active_targets, target_len, &hlookup);
+        int allow_compact = guide_counter_compatible ||
+                (hamming_strategy == HAMMING_INDEX_AUTO && !anchors.enabled && !may_use_metal);
+        if (!allow_compact || !compact_dictionary_build(active_targets, target_len, k, &hlookup)) {
+            if (k == 0) {
+                lookup_rc = build_hamming_exact_lookup(active_targets, target_len, &hlookup);
+            } else if (use_mismatch_precompute_now) {
+                lookup_rc = build_hamming_lookup(active_targets, target_len, &hlookup);
+            } else {
+                lookup_rc = build_hamming_seed_lookup(active_targets, target_len, &hlookup);
+            }
         }
         if (lookup_rc != 0) {
             fprintf(stderr, "failed to build Hamming lookup\n");
@@ -6480,7 +6663,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     size_t sample_target_slots = 0;
     size_t total_slots = 0;
     if (checked_mul_size(reads.count, targets.count, &sample_target_slots) != 0 ||
-        checked_mul_size(sample_target_slots, 5, &total_slots) != 0) {
+        checked_mul_size(sample_target_slots, guide_counter_compatible ? 1 : 5, &total_slots) != 0) {
         fprintf(stderr, "count matrix is too large\n");
         goto done;
     }
@@ -6504,6 +6687,10 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
             for (size_t ti = 0; ti < active_targets->count; ++ti) {
                 uint64_t code = 0;
                 if (!dna2_code_local(active_targets->records[ti].seq, hlookup.target_len, &code)) continue;
+                if (hlookup.compact.low) {
+                    if (k) ambiguous_nearby[ti] = compact_search(&hlookup.compact, code, 1).near != COMPACT_NONE;
+                    continue;
+                }
                 const hamming_lookup_entry *exact_entry = hamming_lookup_find_exact(&hlookup, code);
                 if (exact_entry != NULL && exact_entry->match_count > 1) {
                     ambiguous_nearby[ti] = 1;
@@ -6667,7 +6854,7 @@ static int run_count(const char *argv0, int argc, char **argv, const guide_count
     int use_precomputed_hamming = metric == COUNT_METRIC_HAMMING && k == 1 &&
             (hamming_strategy == HAMMING_INDEX_PRECOMPUTE ||
              (hamming_strategy == HAMMING_INDEX_AUTO && max_selected_offsets > 1));
-    if (use_precomputed_hamming && (!hlookup.ready || hlookup.mismatch == NULL)) {
+    if (use_precomputed_hamming && !hlookup.compact.low && (!hlookup.ready || hlookup.mismatch == NULL)) {
         phase_start_seconds = seconds_now();
         free_hamming_lookup(&hlookup);
         int lookup_rc = build_hamming_lookup(active_targets, target_len, &hlookup);
@@ -7175,8 +7362,7 @@ static int guide_counter_write_outputs(const guide_counter_output *output, const
         fprintf(count_file, "%s\t%s", targets->records[t].id, targets->records[t].gene);
         fprintf(extended, "%s\t%s\t%s", targets->records[t].id, targets->records[t].gene, types[t]);
         for (size_t s = 0; s < labels->count; ++s) {
-            unsigned long long total = 0;
-            for (size_t kind = 0; kind < 5; ++kind) total += counts[(s * targets->count + t) * 5 + kind];
+            unsigned long long total = counts[s * targets->count + t];
             fprintf(count_file, "\t%llu", total);
             fprintf(extended, "\t%llu", total);
         }
@@ -7204,8 +7390,7 @@ static int guide_counter_write_outputs(const guide_counter_output *output, const
         size_t control_count = 0;
         size_t other_count = 0;
         for (size_t t = 0; t < targets->count; ++t) {
-            unsigned long long value = 0;
-            for (size_t kind = 0; kind < 5; ++kind) value += counts[(sample * targets->count + t) * 5 + kind];
+            unsigned long long value = counts[sample * targets->count + t];
             mapped += value;
             if (value == 0) ++zero;
             if (strcmp(types[t], "Essential") == 0) {

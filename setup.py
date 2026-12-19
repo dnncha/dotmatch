@@ -199,6 +199,13 @@ class build_py(_build_py):
         cppflags = shlex.split(os.environ.get("CPPFLAGS", ""))
         cflags = shlex.split(os.environ.get("CFLAGS", ""))
         ldflags = shlex.split(os.environ.get("LDFLAGS", ""))
+        zlib_dir = os.environ.get("DOTMATCH_ZLIB_DIR")
+        zlib = "-lz"
+        if zlib_dir:
+            directory = Path(zlib_dir).resolve()
+            zlib = str(directory / "libz.a")
+            shutil.copyfile(directory / "LICENSE.md", out_dir / "zlib-ng-LICENSE.md")
+            shutil.copyfile(directory / "source.sha256", out_dir / "zlib-ng-source.sha256")
         compile_cmd = [
             *cc,
             *arch_flags,
@@ -218,7 +225,7 @@ class build_py(_build_py):
             "-o",
             str(out_path),
             *ldflags,
-            "-lz",
+            zlib,
             "-pthread",
         ]
         subprocess.run(compile_cmd, check=True, env=build_env)

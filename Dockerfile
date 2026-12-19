@@ -1,9 +1,11 @@
-# Build with the packaging compiler flags (portable ISA), not host-tuned make.
 FROM python:3.11-slim-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
+ENV DOTMATCH_ZLIB_DIR=/opt/dotmatch-zlib
+COPY scripts/build_fast_zlib.sh scripts/build_fast_zlib.sh
+RUN bash scripts/build_fast_zlib.sh
 COPY . .
 RUN python -m pip wheel --no-deps --wheel-dir /wheels .
 
@@ -21,6 +23,4 @@ RUN python -m pip install --no-index --no-deps --no-cache-dir /wheels/*.whl \
     && rm -rf /wheels
 ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /data
-# The packaged Python dispatcher includes native counting AND assay/sensitivity/
-# agent workflows. Running as the caller's UID is supported with --user.
 ENTRYPOINT ["/usr/local/bin/dotmatch"]
