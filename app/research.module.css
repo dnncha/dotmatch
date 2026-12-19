@@ -234,12 +234,9 @@
 }
 
 .note {
-  border-left: 3px solid var(--green);
-  background: var(--surface);
-  border-top: 1px solid var(--line);
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  border-radius: 0 10px 10px 0;
+  background: #edf5f1;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   padding: 16px 20px;
   font-size: 0.94rem;
   line-height: 1.65;

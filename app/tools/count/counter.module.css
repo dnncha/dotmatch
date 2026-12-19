@@ -114,7 +114,6 @@
 .spec p, .examples p { margin: 8px 0 14px; }
 .spec pre { overflow-x: auto; font-size: .78rem; tab-size: 8; }
 .files button { display: block; margin-top: 4px; }
-.results { border-top: 3px solid #125e49; }
 .resultTop { font-size: .84rem; margin-bottom: 13px; }
 .resultTop label { max-width: 100%; }
 .resultTop select { font-weight: 650; padding-block: 4px; min-height: 35px; max-width: min(42vw, 230px); }
