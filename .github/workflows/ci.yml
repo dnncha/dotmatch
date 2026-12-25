@@ -153,7 +153,9 @@ jobs:
       - name: Python tests
         env:
           PYTEST_ADDOPTS: -n auto
-        run: make python-test
+        run: |
+          make -j4 dotmatch
+          make python-test
       - name: Python package build
         run: make python-package-test
 
@@ -216,7 +218,9 @@ jobs:
       - name: Release readiness gate
         env:
           PYTEST_ADDOPTS: -n auto
-        run: make release-ready
+        run: |
+          make -j4 dotmatch
+          make release-ready
 
   web-site:
     needs: [changes]
@@ -268,7 +272,9 @@ jobs:
       - name: Python tests
         env:
           PYTEST_ADDOPTS: -n auto
-        run: make python-test
+        run: |
+          make -j4 dotmatch
+          make python-test
       - name: Python package smoke test
         run: make python-package-test
 
