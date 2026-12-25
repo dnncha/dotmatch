@@ -12,8 +12,67 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect affected jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      c_or_python: ${{ steps.filter.outputs.c_or_python }}
+      web: ${{ steps.filter.outputs.web }}
+      evidence: ${{ steps.filter.outputs.evidence }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "c_or_python=true" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "evidence=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
+          if [ -z "$changed" ]; then
+            echo "c_or_python=true" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "evidence=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          c_or_python=false
+          web=false
+          evidence=false
+          while IFS= read -r path; do
+            case "$path" in
+              app/*|lib/*|public/*|tests/site/*|package.json|package-lock.json|next.config.*|tsconfig.json|eslint.config.*|postcss.config.*|scripts/check_site*)
+                web=true
+                evidence=true
+                ;;
+              src/*|include/*|python/*|tests/*|Makefile|pyproject.toml|setup.py|MANIFEST.in|tools/*|.github/workflows/ci.yml)
+                c_or_python=true
+                evidence=true
+                ;;
+              docs/*|scripts/*|examples/*|benchmarks/*|demo-data/*|packaging/*|README.md|CHANGELOG.md|CITATION.cff|codemeta.json|.zenodo.json|LICENSE|NOTICE|SECURITY.md|CONTRIBUTING.md|TRADEMARKS.md)
+                evidence=true
+                ;;
+              *)
+                c_or_python=true
+                web=true
+                evidence=true
+                ;;
+            esac
+          done <<< "$changed"
+          echo "c_or_python=$c_or_python" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
+
   static-checks:
     name: Static checks
+    needs: [changes]
+    if: needs.changes.outputs.c_or_python == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -35,6 +94,8 @@ jobs:
         run: MYPYPATH=$PWD/python .venv/bin/python -m mypy
 
   native-c:
+    needs: [changes]
+    if: needs.changes.outputs.c_or_python == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -49,7 +110,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Build
-        run: make
+        run: make -j4
       - name: Test
         run: make test
       - name: CLI test
@@ -69,6 +130,8 @@ jobs:
         run: make coverage
 
   python-tests:
+    needs: [changes]
+    if: needs.changes.outputs.c_or_python == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -82,20 +145,28 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: pyproject.toml
+      - name: Parallel test runner and packaging tools
+        run: |
+          make dev-env
+          .venv/bin/python -m pip install -q pytest-xdist
+          python3 -m pip install -q build
       - name: Python tests
+        env:
+          PYTEST_ADDOPTS: -n auto
         run: make python-test
       - name: Python package build
-        run: |
-          python3 -m pip install build
-          make python-package-test
+        run: make python-package-test
 
   evidence-gates:
+    name: Evidence and repository gates (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.evidence == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJson('["ubuntu-latest"]') || fromJson('["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -106,8 +177,8 @@ jobs:
             pyproject.toml
             docs/requirements.txt
       - name: Docs and packaging dependencies
-        run: python3 -m pip install -r docs/requirements.txt build
-      - name: Evidence gates
+        run: python3 -m pip install -q -r docs/requirements.txt build
+      - name: Repository and assay evidence gates
         run: |
           make public-crispr-evidence-gate
           make crispr-comparison-gate
@@ -115,11 +186,41 @@ jobs:
           make feature-barcode-smoke-gate
           make amplicon-panel-smoke-gate
           make repository-ready
-          make release-ready
           make assay-evidence-ready
           make joss-paper-ready
 
+  release-readiness-gates:
+    name: Release readiness gate (${{ matrix.os }})
+    needs: [changes]
+    if: needs.changes.outputs.evidence == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ github.event_name == 'pull_request' && fromJson('["ubuntu-latest"]') || fromJson('["ubuntu-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            docs/requirements.txt
+      - name: Docs, packaging, and parallel test dependencies
+        run: |
+          python3 -m pip install -q -r docs/requirements.txt build
+          make dev-env
+          .venv/bin/python -m pip install -q pytest-xdist
+      - name: Release readiness gate
+        env:
+          PYTEST_ADDOPTS: -n auto
+        run: make release-ready
+
   web-site:
+    needs: [changes]
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -144,12 +245,14 @@ jobs:
 
   python-compat:
     name: Python ${{ matrix.python-version }} compatibility
+    needs: [changes]
+    if: needs.changes.outputs.c_or_python == 'true'
     runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ${{ github.event_name == 'pull_request' && fromJson('["3.10", "3.14"]') || fromJson('["3.9", "3.10", "3.12", "3.13", "3.14"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -157,15 +260,22 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: pyproject.toml
-      - name: Python packaging dependency
-        run: python3 -m pip install build
+      - name: Parallel test runner and packaging tools
+        run: |
+          make dev-env
+          .venv/bin/python -m pip install -q pytest-xdist
+          python3 -m pip install -q build
       - name: Python tests
+        env:
+          PYTEST_ADDOPTS: -n auto
         run: make python-test
       - name: Python package smoke test
         run: make python-package-test
 
   reviewer-repro:
     name: Reviewer reproducibility packet
+    needs: [changes]
+    if: needs.changes.outputs.c_or_python == 'true' || needs.changes.outputs.evidence == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
