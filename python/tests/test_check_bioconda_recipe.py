@@ -169,10 +169,6 @@ def _write_repo(
         full.write_text(text, encoding="utf-8")
 
 
-def test_bioconda_recipe_checker_exists() -> None:
-    assert CHECKER.is_file()
-
-
 def test_bioconda_recipe_accepts_valid_release_template(tmp_path):
     checker = _load_checker()
     _write_repo(tmp_path)

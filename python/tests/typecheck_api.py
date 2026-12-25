@@ -1,6 +1,6 @@
 """Static-only API contract tests.
 
-This file is analyzed by mypy and pyright; it is not collected by pytest.
+This file is analyzed by mypy; it is not collected by pytest.
 Every ``assert_type`` call is a no-op at runtime and a hard check in the type
 checker. The deliberately invalid calls use ``type: ignore[arg-type]`` so that
 mypy's ``warn_unused_ignores`` proves the checker rejects them.
@@ -69,8 +69,6 @@ assert_type(summary["assignment_rate"], float)
 with_targets = dm.stream_assign(path, ["ACGT"], metric="hamming", policy="best")
 assert_type(with_targets, Iterator[StreamAssignment])
 
-# --- Negative type contracts -------------------------------------------------
-# Literal policies and metrics are closed sets: a typo must fail the type check.
 if TYPE_CHECKING:
     dm.assign(["ACGT"], ["ACGT"], policy="radios")  # type: ignore[arg-type]
     dm.assign(["ACGT"], ["ACGT"], k="1")  # type: ignore[arg-type]

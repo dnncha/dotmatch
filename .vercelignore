@@ -43,8 +43,3 @@ examples/amplicon_panel/data/
 examples/oligo_adapter/data/
 examples/bcl_demux/data/
 examples/bcl_demux/output/
-
-# Desktop app dependencies/build state
-apps/workbench/node_modules/
-apps/workbench/.test-build/
-apps/workbench/src-tauri/target/

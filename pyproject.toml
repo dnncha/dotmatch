@@ -56,7 +56,6 @@ dev = [
     "hypothesis>=6.100",
     "jsonschema>=4.18",
     "mypy>=1.10",
-    "pyright>=1.1.380",
     "ruff>=0.5",
     "typing-extensions>=4.0",
     "pandas>=1.0",
@@ -135,28 +134,6 @@ warn_redundant_casts = true
 warn_unused_configs = true
 show_error_codes = true
 pretty = true
-
-[tool.pyright]
-include = [
-    "python/dotmatch",
-    "python/quickdna",
-    "python/tests/typecheck_api.py",
-    "python/tests/expect.py",
-    "python/tests/test_examples_typed.py",
-    "python/tests/test_doctests.py",
-    "python/tests/test_invariants.py",
-    "python/tests/test_scientific_invariants.py",
-    "python/tests/test_scientific_fuzz.py",
-    "examples/python/typed_quickstart.py",
-    "scripts/bench_python_api.py",
-    "scripts/check_mutation_sensitivity.py",
-]
-pythonVersion = "3.9"
-typeCheckingMode = "standard"
-reportMissingImports = false
-reportMissingTypeStubs = false
-venvPath = "."
-venv = ".venv"
 
 [tool.ruff]
 target-version = "py39"

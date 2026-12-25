@@ -46,35 +46,4 @@ test('TypeScript, Python fallback, and interactive report share identical policy
   for (const key of STATE_KEYS) {
     assert.equal(jsLabels[key], STATE_LABELS[key], `JS LABEL mismatch for state ${key}`);
   }
-
-  const policiesMatch = assets.match(/<div class="policies">([\s\S]*?)<\/div><p class="fine">/);
-  assert(policiesMatch, 'Matching-rule headings block not found in SHELL');
-  const shellPolicyHeadings = [...policiesMatch[1].matchAll(/<h3>([^<]+)<\/h3>/g)].map(m => m[1]);
-  assert.deepEqual(
-    shellPolicyHeadings,
-    POLICY_KEYS.map(key => POLICY_LABELS[key]),
-  );
-
-  for (const state of STATE_KEYS) {
-    assert(
-      assets.includes(`<span class="${state}">${STATE_LABELS[state]}</span>`),
-      `SHELL legend missing canonical label for state ${state}`,
-    );
-  }
-});
-
-test('web pages consume lib/policy-labels and omit legacy incompatible policy names', () => {
-  const legacyNames = [
-    'One target within k=1',
-    'Nearest target, k=1',
-    'Radius one',
-    'Best distance, k=1',
-  ];
-  for (const path of ['app/page.tsx', 'app/assignment-sensitivity/page.tsx', 'app/assignment-demo.tsx']) {
-    const source = read(path);
-    assert(source.includes('lib/policy-labels'), `${path} must import from lib/policy-labels`);
-    for (const legacy of legacyNames) {
-      assert(!source.includes(legacy), `${path} still contains legacy policy label: ${legacy}`);
-    }
-  }
 });

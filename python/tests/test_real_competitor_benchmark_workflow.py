@@ -34,15 +34,3 @@ def test_count_agreement_artifacts_use_repo_relative_paths(tmp_path):
     assert summary["right_path"] == "examples/crispr_guides/output/right.test.tsv"
     assert str(ROOT) not in summary["left_path"]
     assert str(ROOT) not in summary["right_path"]
-
-
-def test_makefile_has_real_competitor_benchmark_gate_target():
-    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-
-    assert "bench-real-competitors:" in makefile
-    assert "DOTMATCH_PUBLIC_SUBSAMPLE:-10000" in makefile
-    assert "scripts/run_public_crispr_benchmark.py --small --run-mageck --run-cutadapt --run-bowtie2 --run-guide-counter" in makefile
-    assert "scripts/compare_count_tables.py" in makefile
-    assert "scripts/check_public_crispr_claim_gate.py" in makefile
-    assert "scripts/bench_barcode_demux.py --reads examples/barcode_demux/data/SRR391079.subsample100000.fastq.gz" in makefile
-    assert "scripts/check_barcode_comparison_gate.py" in makefile

@@ -21,7 +21,7 @@ Enable the hooks once per checkout with `make hooks`. The gate builds its own Py
 | gate | libFuzzer FASTQ reader differential (refill vs buffered view vs small-buffer view), ASan/UBSan, 20 s | `make libfuzz-fastq` (`tests/libfuzz_fastq.c`) | hook, gate | 25 s on the Mac; prints SKIPPED on toolchains without libFuzzer | honest |
 | gate | CLI behaviour tests, including the Python-vs-native FASTQ contract and a 300-seed byte-mutation accept/reject differential | `make cli-test` | hook, gate | 95 s | honest |
 | gate | ASan/UBSan unit tests plus the CLI suites against the sanitizer binary | `make asan` | hook, gate | 3 min | honest |
-| gate | mypy strict (and pyright locally) | `make typecheck` | hook, gate, ci (mypy) | 80 s | honest |
+| gate | mypy strict | `make typecheck` | hook, gate, ci | 20 s | honest |
 | gate | Python suite (2,160+ tests incl. readiness and packaging checks) | `make python-test` | hook, gate | 50-145 s | honest |
 | release | Full pre-tag gate | `make pretag-ready` | release | 30+ min | honest |
 | weekly | Long fuzz (400k qdalign cases, 6,000 FASTQ seeds, time-based seed) | `make fuzz-long` via `make nightly` | scheduled: T3 schedule_task on a Linux worker, Mondays 03:00 UTC, red files a GitHub issue | 25 min | honest |

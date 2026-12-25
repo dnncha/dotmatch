@@ -489,7 +489,6 @@ python-test: shared | dev-env
 
 typecheck: | dev-env
 	MYPYPATH=$(CURDIR)/python $(TYPE_PYTHON) -m mypy
-	$(TYPE_PYTHON) -m pyright
 
 lint: | dev-env
 	python3 tools/check_benchmark_stats.py

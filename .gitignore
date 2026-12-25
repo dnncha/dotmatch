@@ -34,7 +34,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-apps/workbench/.test-build/
 
 # Local environments and editor/OS files
 .venv/

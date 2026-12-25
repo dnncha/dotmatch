@@ -28,12 +28,12 @@ boundary rather than cast at each use site.
 ## Static analysis
 
 ```bash
-make typecheck   # mypy --strict plus pyright
+make typecheck   # mypy --strict
 make lint        # ruff: pyflakes, import order, error-level pycodestyle
 make quality     # typecheck + lint + Python tests
 ```
 
-`python/tests/typecheck_api.py` is analyzed by both checkers but never
+`python/tests/typecheck_api.py` is analyzed by mypy but never
 collected by pytest. It uses `assert_type` for positive contracts and
 `# type: ignore[...]` for negative contracts; `warn_unused_ignores` proves the
 checker really rejects the bad call.
@@ -65,6 +65,6 @@ executed by the example tests.
 ## Current coverage
 
 The strict gate covers the whole `dotmatch` and `quickdna` packages, plus the
-type tests, snapshots, doctests, typed example, and binding benchmark. `pyright`
-checks at Python 3.9; mypy checks at 3.10 because current mypy no longer
-supports a 3.9 check target. Runtime imports and the example suites run on 3.9.
+type tests, snapshots, doctests, typed example, and binding benchmark. mypy
+checks at 3.10 because current mypy no longer supports a 3.9 check target;
+runtime imports and the example suites run on 3.9.

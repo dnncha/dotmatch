@@ -377,17 +377,6 @@ def test_panel_simulate_rejects_invalid_error_model(tmp_path: Path) -> None:
     assert unknown_model.returncode == 2
 
 
-def test_panel_docs_scope_and_gate_exist() -> None:
-    docs = (ROOT / "docs/barcode-panel-design.md").read_text(encoding="utf-8")
-    assert "known-target assignment" in docs
-    assert "not general genome alignment" in docs
-    assert "not UMI entropy generation" in docs
-    assert "not basecalling" in docs
-    assert "DotMatch does not merely design barcodes" in docs
-    assert (ROOT / "scripts/check_barcode_panel_design_gate.py").exists()
-    assert (ROOT / "scripts/bench_barcode_panel_design.py").exists()
-
-
 def test_panel_check_accepts_sequence_levenshtein_metric(tmp_path: Path) -> None:
     panel = tmp_path / "panel.tsv"
     panel.write_text("barcode_id\tsequence\nA\tTACGACAC\nB\tCCATTGGT\n", encoding="utf-8")

@@ -39,7 +39,7 @@ protects that contract; it does not by itself prove biological correctness.
 - **Panel safety.** `safe_for_k1_hamming` matches the actual minimum pairwise
   Hamming distance, and feature matrices contain only unique assignments.
 - **Typed public surface.** The entire `dotmatch` and `quickdna` package is
-  checked by mypy strict and pyright at the Python 3.9 language level.
+  checked by mypy strict.
 
 ## Enforced by
 

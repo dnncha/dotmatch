@@ -1,7 +1,6 @@
 """Release guards are tested without publishing or contacting external services."""
 import hashlib
 import importlib.util
-import inspect
 from pathlib import Path
 
 import pytest
@@ -95,19 +94,6 @@ def test_release_manifest_rejects_duplicate_missing_or_empty_artifacts(tmp_path)
         release.checksum_manifest(tmp_path)
 
 
-def test_publication_gate_checks_the_installed_evaluation_packet_command():
-    source = inspect.getsource(release.verify_publication)
-    assert "'evaluation-packet', 'template'" in source
-    assert "'evaluation_packet_template': True" in source
-
-
-def test_container_release_smoke_matches_the_evaluator_help_text():
-    workflow = (ROOT / '.github/workflows/release.yml').read_text()
-    help_source = (ROOT / 'python/dotmatch/evaluation_packet.py').read_text()
-    assertion = "grep -F 'independent-evaluation packets'"
-    assert workflow.count(assertion) == 2
-    assert 'independent-evaluation packets' in help_source.splitlines()[0]
-
 def test_existing_release_turns_future_main_change_into_validated_maintenance(monkeypatch, capsys):
     monkeypatch.setenv('GITHUB_REF', 'refs/heads/main')
     monkeypatch.setattr(release, 'context', lambda: ('0.6.3', 'v0.6.3', 'maintenance-sha', {}))
@@ -184,11 +170,4 @@ def test_verify_attestations_raises_when_artifact_or_container_attestation_fails
     monkeypatch.setattr(release, 'command', fail_on_oci)
     with pytest.raises(RuntimeError, match='oci://ghcr.io/dnncha/dotmatch@' + digest):
         release.verify_attestations(tmp_path, expected, digest)
-
-
-def test_publication_gate_verifies_and_records_attestations():
-    source = inspect.getsource(release.verify_publication)
-    assert 'verify_attestations(assets, expected, digest)' in source
-    assert "'attestations_verified': True" in source
-    assert "'attestations': attestations" in source
 

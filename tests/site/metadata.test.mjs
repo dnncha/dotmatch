@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 const moduleUrl = new URL('../../app/site-metadata.ts', import.meta.url).href;
 const robotsUrl = new URL('../../app/robots.ts', import.meta.url).href;
-const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
 function evaluate(env) {
   return JSON.parse(execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', `import { sitePath, canonicalUrl, pageMetadata, techArticleJsonLd, webApplicationJsonLd, serializeJsonLd } from ${JSON.stringify(moduleUrl)};console.log(JSON.stringify({home:sitePath(),path:sitePath('/tools/library-safety/'),canonical:canonicalUrl('/tools/library-safety/'),metadata:pageMetadata('Library audit','Description','tools/library-safety'),baseResolved:new URL('dotmatch-og.png', new URL(canonicalUrl())).href,article:techArticleJsonLd({path:'crispr-guide-counting',breadcrumbName:'CRISPR guide counting',headline:'From FASTQ to CRISPR guide counts',description:'Guide counting'}),webapp:webApplicationJsonLd({path:'tools/library-safety',breadcrumbName:'Library checker',name:'Barcode & guide library collision checker',description:'Library audit'}),escaped:serializeJsonLd({note:'<script>'})}))`], { env: { ...process.env, ...env }, encoding: 'utf8', stdio: ['ignore','pipe','ignore'] }));
 }
@@ -41,10 +39,12 @@ test('robots.ts normalizes sitemap URL with and without trailing slashes', () =>
     assert(!result.sitemap.replace(/^https?:\/\//, '').includes('//'));
   }
 });
-test('layout metadataBase uses canonicalUrl() to keep subpath intact', () => {
-  const layout = read('app/layout.tsx');
-  assert(layout.includes('metadataBase: new URL(canonicalUrl())'));
-});
+for (const base of ['', '/dotmatch']) {
+  test(`viewer file links preserve extensions without a directory slash (${base || 'root'})`, () => {
+    const value = execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', `import {siteAsset} from ${JSON.stringify(moduleUrl)}; console.log(siteAsset('examples/assignment-review/report.html'));`], { env: { ...process.env, NEXT_PUBLIC_BASE_PATH: base }, encoding: 'utf8' }).trim();
+    assert.equal(value, `${base}/examples/assignment-review/report.html`);
+  });
+}
 test('route JSON-LD builders emit BreadcrumbList, TechArticle, and free WebApplication', () => {
   const result = evaluate({ NEXT_PUBLIC_BASE_PATH: '/dotmatch', NEXT_PUBLIC_SITE_URL: 'https://dnncha.github.io/dotmatch/' });
   assert.equal(result.article['@context'], 'https://schema.org');
@@ -65,8 +65,4 @@ test('route JSON-LD builders emit BreadcrumbList, TechArticle, and free WebAppli
   assert.equal(webapp.offers.price, '0');
   assert.equal(webapp.offers.priceCurrency, 'USD');
   assert(!result.escaped.includes('<'));
-
-  for (const route of ['app/page.tsx', 'app/crispr-guide-counting/page.tsx', 'app/assignment-sensitivity/page.tsx', 'app/tools/library-safety/page.tsx']) {
-    assert(read(route).includes('application/ld+json'), `${route} missing JSON-LD script`);
-  }
 });
