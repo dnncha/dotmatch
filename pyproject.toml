@@ -50,7 +50,7 @@ classifiers = [
 pandas = ["pandas>=1.0"]
 anndata = ["anndata>=0.8", "pandas>=1.0"]
 polars = ["polars>=0.19"]
-multiqc = ["multiqc>=1.22"]
+multiqc = ["multiqc>=1.35"]
 dev = [
     "pytest",
     "hypothesis>=6.100",
@@ -61,7 +61,7 @@ dev = [
     "pandas>=1.0",
     "anndata>=0.8",
     "polars>=0.19",
-    "multiqc>=1.22",
+    "multiqc>=1.35",
 ]
 
 [project.urls]
