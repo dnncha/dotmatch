@@ -31,10 +31,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  workflow-ecosystem:
-    name: Nextflow, nf-test, Snakemake, Galaxy, MultiQC
+  workflow-managers:
+    name: Nextflow, nf-test, Snakemake, MultiQC & Galaxy lint
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -44,7 +44,7 @@ jobs:
           cache-dependency-path: pyproject.toml
       - uses: mamba-org/setup-micromamba@v3
         with:
-          environment-name: dotmatch-workflows
+          environment-name: dotmatch-workflows-fast
           cache-environment: true
           create-args: >-
             -c conda-forge
@@ -68,6 +68,54 @@ jobs:
       - name: Check workflow example inventory
         shell: bash -el {0}
         run: make workflow-examples-ready
-      - name: Run workflow-manager integration smoke tests
+      - name: Run Nextflow, nf-test, Snakemake, MultiQC, and Planemo lint
         shell: bash -el {0}
-        run: make workflow-integration-test
+        run: |
+          make dotmatch shared
+          python3 scripts/run_workflow_integration_tests.py --skip-planemo --planemo-lint-only
+
+  galaxy-planemo:
+    name: Galaxy Planemo execution
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: dotmatch-galaxy
+          cache-environment: true
+          create-args: >-
+            -c conda-forge
+            -c bioconda
+            python=3.12
+            galaxy-tool-util=25.0.4
+            galaxy-tool-util-models=25.0.4
+            galaxy-util=25.0.3
+            planemo
+            pip
+      - name: Cache Planemo Galaxy installation
+        uses: actions/cache@v4
+        with:
+          path: ~/.planemo
+          key: planemo-galaxy-${{ runner.os }}-${{ hashFiles('.github/workflows/workflow-ecosystem.yml') }}
+          restore-keys: |
+            planemo-galaxy-${{ runner.os }}-
+      - name: Install Python package and Galaxy lint extras
+        shell: bash -el {0}
+        run: |
+          python -m pip install -e .
+          python -m pip install edam-ontology
+      - name: Run Galaxy Planemo CRISPR-count execution
+        shell: bash -el {0}
+        run: |
+          make dotmatch shared
+          python3 scripts/run_workflow_integration_tests.py \
+            --skip-nf-test \
+            --skip-nextflow \
+            --skip-snakemake \
+            --skip-multiqc
