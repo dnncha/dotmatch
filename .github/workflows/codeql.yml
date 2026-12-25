@@ -15,8 +15,62 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect affected CodeQL languages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      languages: ${{ steps.filter.outputs.languages }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Classify languages for CodeQL
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          all='[{"language":"c-cpp","build_mode":"manual"},{"language":"javascript-typescript","build_mode":"none"}]'
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "languages=$all" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)"
+          if [ -z "$changed" ]; then
+            echo "languages=$all" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          c_cpp=false
+          js_ts=false
+          while IFS= read -r path; do
+            case "$path" in
+              src/*|include/*|Makefile|setup.py|*.c|*.h|*.cpp|*.hpp|.github/workflows/codeql.yml|.github/codeql/*)
+                c_cpp=true
+                ;;
+              app/*|lib/*|tests/site/*|scripts/*.mjs|scripts/*.js|scripts/*.ts|package.json|package-lock.json|next.config.*|tsconfig.json|*.js|*.jsx|*.ts|*.tsx|*.mjs|*.cjs)
+                js_ts=true
+                ;;
+            esac
+            case "$path" in
+              .github/workflows/codeql.yml|.github/codeql/*)
+                js_ts=true
+                ;;
+            esac
+          done <<< "$changed"
+          if [ "$c_cpp" = "true" ] && [ "$js_ts" = "true" ]; then
+            echo "languages=$all" >> "$GITHUB_OUTPUT"
+          elif [ "$c_cpp" = "true" ]; then
+            echo 'languages=[{"language":"c-cpp","build_mode":"manual"}]' >> "$GITHUB_OUTPUT"
+          elif [ "$js_ts" = "true" ]; then
+            echo 'languages=[{"language":"javascript-typescript","build_mode":"none"}]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'languages=[]' >> "$GITHUB_OUTPUT"
+          fi
+
   analyze:
     name: Analyze (${{ matrix.language }})
+    needs: [changes]
+    if: needs.changes.outputs.languages != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -27,23 +81,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - language: c-cpp
-            build-mode: manual
-          - language: javascript-typescript
-            build-mode: none
+        include: ${{ fromJson(needs.changes.outputs.languages) }}
     steps:
       - uses: actions/checkout@v7
 
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
+          build-mode: ${{ matrix.build_mode }}
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Build C/C++ database
         if: matrix.language == 'c-cpp'
-        run: make
+        run: make -j4
 
       - uses: github/codeql-action/analyze@v4
         with:
