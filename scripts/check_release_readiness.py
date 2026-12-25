@@ -331,10 +331,8 @@ def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
         "docker/build-push-action",
         "ghcr.io/dnncha/dotmatch",
         "python scripts/check_python_wheel.py --wheel-only --out-dir dist-linux",
-        "CIBW_ARCHS_LINUX: ${{ matrix.arch }}",
         "--require-repaired-linux-architectures x86_64 aarch64",
         "docker/setup-qemu-action@",
-        "platform: linux/arm64",
         "platforms: linux/amd64,linux/arm64",
         "docker buildx imagetools inspect",
         "scripts/check_oci_manifest.py",
@@ -344,6 +342,14 @@ def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
     for fragment in required_workflow_fragments:
         if fragment not in workflow:
             result.failures.append(f"release workflow missing {fragment}")
+    has_cibw_linux = (
+        'CIBW_ARCHS_LINUX: "x86_64 aarch64"' in workflow
+        or ('CIBW_ARCHS_LINUX: ${{ matrix.arch }}' in workflow and 'arch: x86_64' in workflow and 'arch: aarch64' in workflow)
+    )
+    if not has_cibw_linux:
+        result.failures.append("release workflow missing Linux x86_64/aarch64 cibuildwheel coverage")
+    if "docker buildx build --platform linux/arm64" not in workflow and "platform: linux/arm64" not in workflow:
+        result.failures.append("release workflow missing linux/arm64 container smoke test")
     _check_release_workflow_action_pins(root, result)
     required_cibuildwheel_fragments = [
         "cp39-manylinux_aarch64",
