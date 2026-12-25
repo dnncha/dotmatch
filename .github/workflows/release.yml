@@ -15,16 +15,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            docs/requirements.txt
       - name: Install release tooling
-        run: python -m pip install build pytest
-      - name: Install documentation tooling
-        run: python -m pip install -r docs/requirements.txt
-      - name: Run release gates
         run: |
+          python -m pip install -q build pytest pytest-xdist -r docs/requirements.txt
+          make dev-env
+          .venv/bin/python -m pip install -q pytest-xdist
+      - name: Run release gates
+        env:
+          PYTEST_ADDOPTS: -n auto
+        run: |
+          make -j4
           make test
           make cli-test
           make asan
@@ -49,43 +57,73 @@ jobs:
             label: macOS
             artifact_name: dotmatch-wheel-macos
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install build tooling
-        run: python -m pip install build
+        run: python -m pip install -q build
       - name: Build and verify wheel
         run: python scripts/check_python_wheel.py --out-dir dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ matrix.artifact_name }}
           path: dist/*.whl
 
-  linux-repaired-wheels:
-    name: Build manylinux/musllinux wheels
-    runs-on: ubuntu-latest
+  linux-repaired-wheels-arch:
+    name: Build manylinux/musllinux wheels (${{ matrix.arch }})
     needs: [preflight]
-    timeout-minutes: 90
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.11"
-      - name: Set up QEMU for Linux aarch64 wheel tests
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-        with:
-          platforms: arm64
-      - name: Build and test repaired Linux wheels
-        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Build and test native ${{ matrix.arch }} Linux wheels
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93
         env:
           CIBW_PLATFORM: linux
-          CIBW_ARCHS_LINUX: "x86_64 aarch64"
+          CIBW_ARCHS_LINUX: ${{ matrix.arch }}
         with:
-          output-dir: dist-linux
+          output-dir: dist-linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dotmatch-linux-repaired-wheels-${{ matrix.arch }}
+          path: dist-linux-${{ matrix.arch }}/*.whl
+
+  linux-repaired-wheels:
+    name: Verify repaired Linux wheels
+    needs: [linux-repaired-wheels-arch]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: dotmatch-linux-repaired-wheels-*
+          path: dist-linux
+          merge-multiple: true
       - name: Verify repaired Linux wheels
         run: python scripts/check_python_wheel.py --wheel-only --out-dir dist-linux --require-repaired-linux-architectures x86_64 aarch64
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: dotmatch-linux-repaired-wheels
           path: dist-linux/*.whl
@@ -96,39 +134,48 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install build tooling
-        run: python -m pip install build
+        run: python -m pip install -q build
       - name: Build and verify source distribution
         run: python scripts/check_python_wheel.py --sdist-only --out-dir dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: dotmatch-sdist
           path: dist/*.tar.gz
 
-  container:
-    name: Build container image
+  container-smoke:
+    name: Smoke test container (${{ matrix.platform }})
     needs: [preflight]
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            scope: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            scope: arm64
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Set up QEMU for Linux arm64 container tests
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - name: Build native ${{ matrix.platform }} smoke-test image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
-          platforms: arm64
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-      - name: Build local smoke-test image
-        run: docker build -t dotmatch:ci .
-      - name: Smoke test container
+          context: .
+          load: true
+          tags: dotmatch:ci
+          cache-from: type=gha,scope=dotmatch-release-${{ matrix.scope }}
+          cache-to: type=gha,mode=max,scope=dotmatch-release-${{ matrix.scope }}
+      - name: Smoke test native container
         run: |
           VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           docker run --rm dotmatch:ci --version | grep "^dotmatch ${VERSION}$"
@@ -136,16 +183,25 @@ jobs:
           docker run --rm dotmatch:ci leq 1 ACGT AGGT | grep '^true$'
           docker run --rm dotmatch:ci evaluation-packet --help | grep -F 'independent-evaluation packets'
           docker image inspect dotmatch:ci --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' | grep "^${VERSION}$"
-      - name: Build Linux arm64 smoke-test image
-        run: docker buildx build --platform linux/arm64 --load -t dotmatch:ci-arm64 .
-      - name: Smoke test Linux arm64 container
-        run: |
-          VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
-          docker run --rm --platform linux/arm64 dotmatch:ci-arm64 --version | grep "^dotmatch ${VERSION}$"
-          docker run --rm --platform linux/arm64 dotmatch:ci-arm64 dist ACGT AGGT | grep '^1$'
-          docker run --rm --platform linux/arm64 dotmatch:ci-arm64 leq 1 ACGT AGGT | grep '^true$'
-          docker run --rm --platform linux/arm64 dotmatch:ci-arm64 evaluation-packet --help | grep -F 'independent-evaluation packets'
-      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+
+  container:
+    name: Publish multi-architecture container image
+    needs: [preflight, container-smoke]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302
         id: meta
         with:
           images: ghcr.io/dnncha/dotmatch
@@ -160,29 +216,29 @@ jobs:
             org.opencontainers.image.documentation=https://dotmatch.readthedocs.io/
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.authors=Donncha O'Toole
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        if: startsWith(github.ref, 'refs/tags/')
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         id: push
         with:
           context: .
-          push: ${{ startsWith(github.ref, 'refs/tags/') }}
+          push: true
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: |
+            type=gha,scope=dotmatch-release-amd64
+            type=gha,scope=dotmatch-release-arm64
       - name: Attest container image build provenance
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
           subject-name: ghcr.io/dnncha/dotmatch
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
       - name: Verify published multi-architecture manifest
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           VERSION: ${{ github.ref_name }}
         run: |
@@ -203,19 +259,19 @@ jobs:
       name: pypi
       url: https://pypi.org/project/dotmatch/
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: dotmatch-sdist
           path: dist-pypi
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: dotmatch-wheel-macos
           path: dist-pypi
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: dotmatch-linux-repaired-wheels
           path: dist-pypi
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
         with:
           packages-dir: dist-pypi
 
@@ -230,21 +286,33 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
+          name: dotmatch-sdist
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: dotmatch-wheel-linux-raw
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: dotmatch-wheel-macos
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: dotmatch-linux-repaired-wheels
+          path: dist
       - name: Generate checksums
         run: |
           cd dist
           sha256sum *.whl *.tar.gz > SHA256SUMS.txt
       - name: Attest release artifact build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
           subject-path: |
             dist/*.whl
             dist/*.tar.gz
-      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3
         with:
           draft: true
           generate_release_notes: true
@@ -263,15 +331,15 @@ jobs:
       contents: write
       attestations: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
       - name: Verify published hashes, clean installation and multi-architecture image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/approved_release.py finalize
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: release-publication-verification
