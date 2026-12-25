@@ -10,6 +10,8 @@ on:
       - 'python/**'
       - 'scripts/check_container_workflows.py'
       - 'scripts/generate_assignment_demo.py'
+      - 'scripts/build_fast_zlib.sh'
+      - '_reproducible_sdist.py'
       - 'Dockerfile'
       - 'Makefile'
       - 'pyproject.toml'
