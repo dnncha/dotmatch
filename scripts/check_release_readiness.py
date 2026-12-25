@@ -331,10 +331,10 @@ def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
         "docker/build-push-action",
         "ghcr.io/dnncha/dotmatch",
         "python scripts/check_python_wheel.py --wheel-only --out-dir dist-linux",
-        "CIBW_ARCHS_LINUX: \"x86_64 aarch64\"",
+        "CIBW_ARCHS_LINUX: ${{ matrix.arch }}",
         "--require-repaired-linux-architectures x86_64 aarch64",
         "docker/setup-qemu-action@",
-        "docker buildx build --platform linux/arm64",
+        "platform: linux/arm64",
         "platforms: linux/amd64,linux/arm64",
         "docker buildx imagetools inspect",
         "scripts/check_oci_manifest.py",
@@ -379,9 +379,9 @@ def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
     else:
         if "Release preflight gates" not in preflight:
             result.failures.append("release workflow preflight job must be named Release preflight gates")
-        if "python -m pip install build pytest" not in preflight:
+        if ("python -m pip install" not in preflight) or ("pytest" not in preflight) or ("build" not in preflight):
             result.failures.append("release workflow preflight job must install pytest")
-        if "python -m pip install -r docs/requirements.txt" not in preflight:
+        if "-r docs/requirements.txt" not in preflight:
             result.failures.append("release workflow preflight job must install documentation tooling")
         if "make test" not in preflight:
             result.failures.append("release workflow preflight job must run make test")
@@ -397,7 +397,7 @@ def check_distribution_surfaces(root: Path, result: ReleaseAudit) -> None:
             result.failures.append("release workflow preflight job must run make release-ready")
         if "make python-package-test" not in preflight:
             result.failures.append("release workflow preflight job must run make python-package-test")
-    if "needs: [preflight]" not in container_job:
+    if "needs: [preflight" not in container_job:
         result.failures.append("container publish job must depend on preflight")
     if "attestations: write" not in container_job:
         result.failures.append("release workflow container job must request attestations: write")

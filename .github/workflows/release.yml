@@ -36,8 +36,10 @@ jobs:
           make test
           make cli-test
           make asan
+          make python-test
           make repository-ready
           make release-ready
+          make python-package-test
 
   wheel:
     name: Build ${{ matrix.label }} wheel
