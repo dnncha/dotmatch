@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
-"""Run DotMatch workflow-manager integration smoke tests.
-
-This runner keeps the expensive ecosystem checks in one place so local release
-work and CI exercise the same artifacts: nf-test modules, the small Nextflow
-pipeline, Snakemake, Galaxy wrapper linting and CRISPR-count execution, and
-MultiQC custom/plugin reports.
-"""
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import shutil
@@ -31,7 +25,7 @@ GALAXY_CRISPR_WRAPPER = GALAXY_WRAPPERS[0]
 
 
 class Failure(Exception):
-    """Workflow integration test failure."""
+    pass
 
 
 def _tool(name: str) -> str:
@@ -69,11 +63,23 @@ def _dotmatch_env(tmp: Path) -> dict[str, str]:
     return env
 
 
-def run_nf_tests(env: dict[str, str]) -> None:
+def run_nf_tests(env: dict[str, str], *, max_workers: int = 4) -> None:
     _tool("nf-test")
-    for module in NFCORE_MODULES:
+    workers = max(1, min(max_workers, len(NFCORE_MODULES)))
+
+    def _run_module(module: str) -> None:
         module_dir = NFCORE_MODULE_ROOT / module
         _run(["nf-test", "test", "tests/main.nf.test"], cwd=module_dir, env=env)
+
+    if workers == 1:
+        for module in NFCORE_MODULES:
+            _run_module(module)
+        return
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = [executor.submit(_run_module, module) for module in NFCORE_MODULES]
+        for future in futures:
+            future.result()
 
 
 def run_nextflow_pipeline(tmp: Path, env: dict[str, str]) -> None:
@@ -134,9 +140,13 @@ def run_snakemake(tmp: Path, env: dict[str, str]) -> None:
     )
 
 
-def run_planemo(env: dict[str, str]) -> None:
+def run_planemo_lint(env: dict[str, str]) -> None:
     _tool("planemo")
     _run(["planemo", "lint", *[str(path) for path in GALAXY_WRAPPERS]], cwd=ROOT, env=env)
+
+
+def run_planemo(env: dict[str, str]) -> None:
+    run_planemo_lint(env)
     _run(
         ["planemo", "test", "--install_galaxy", str(GALAXY_CRISPR_WRAPPER)],
         cwd=ROOT,
@@ -181,7 +191,7 @@ def run_multiqc(tmp: Path, env: dict[str, str]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Run DotMatch workflow-manager integration smoke tests.")
     parser.add_argument("--skip-nf-test", action="store_true", help="skip nf-test module checks")
     parser.add_argument("--skip-nextflow", action="store_true", help="skip the Nextflow pipeline check")
     parser.add_argument("--skip-snakemake", action="store_true", help="skip the Snakemake workflow check")
@@ -190,7 +200,13 @@ def main() -> int:
         action="store_true",
         help="skip Galaxy wrapper linting and CRISPR-count execution",
     )
+    parser.add_argument(
+        "--planemo-lint-only",
+        action="store_true",
+        help="run Galaxy wrapper linting without Galaxy execution",
+    )
     parser.add_argument("--skip-multiqc", action="store_true", help="skip MultiQC report checks")
+    parser.add_argument("--nf-test-workers", type=int, default=4, help="parallel workers for nf-test modules")
     args = parser.parse_args()
 
     try:
@@ -198,12 +214,14 @@ def main() -> int:
             tmp = Path(tmp_name)
             env = _dotmatch_env(tmp)
             if not args.skip_nf_test:
-                run_nf_tests(env)
+                run_nf_tests(env, max_workers=args.nf_test_workers)
             if not args.skip_nextflow:
                 run_nextflow_pipeline(tmp, env)
             if not args.skip_snakemake:
                 run_snakemake(tmp, env)
-            if not args.skip_planemo:
+            if args.planemo_lint_only:
+                run_planemo_lint(env)
+            elif not args.skip_planemo:
                 run_planemo(env)
             if not args.skip_multiqc:
                 run_multiqc(tmp, env)
