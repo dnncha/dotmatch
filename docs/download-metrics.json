@@ -8,10 +8,10 @@
       "zenodo",
       "github_releases"
     ],
-    "reported_downloads": 48232,
+    "reported_downloads": 49151,
     "scope": "aggregate public package download events; not distinct users"
   },
-  "captured_at_utc": "2026-12-21T16:51:00+00:00",
+  "captured_at_utc": "2026-12-28T17:44:27+00:00",
   "channels": {
     "anaconda_bioconda": {
       "automation_indicators": [
@@ -23,7 +23,7 @@
         "artifacts": [
           {
             "basename": "linux-64/dotmatch-0.1.2-h118bc1c_0.conda",
-            "downloads": 126,
+            "downloads": 129,
             "platform": "linux-64",
             "python": "not_applicable",
             "upload_time": "2026-05-18 20:29:28.329000+00:00",
@@ -47,7 +47,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.4-py314h118bc1c_0.conda",
-            "downloads": 111,
+            "downloads": 114,
             "platform": "linux-64",
             "python": "3.14",
             "upload_time": "2026-05-23 11:00:30.653000+00:00",
@@ -63,7 +63,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.7-py314h118bc1c_0.conda",
-            "downloads": 109,
+            "downloads": 113,
             "platform": "linux-64",
             "python": "3.14",
             "upload_time": "2026-06-07 13:54:38.015000+00:00",
@@ -87,7 +87,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.8-py314h118bc1c_0.conda",
-            "downloads": 95,
+            "downloads": 98,
             "platform": "linux-64",
             "python": "3.14",
             "upload_time": "2026-06-17 01:14:17.037000+00:00",
@@ -111,7 +111,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.9-py310hfe4f656_0.conda",
-            "downloads": 153,
+            "downloads": 156,
             "platform": "linux-64",
             "python": "3.10",
             "upload_time": "2026-07-08 07:14:03.167000+00:00",
@@ -119,7 +119,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.9-py310hfe4f656_1.conda",
-            "downloads": 129,
+            "downloads": 131,
             "platform": "linux-64",
             "python": "3.10",
             "upload_time": "2026-07-13 15:43:07.511000+00:00",
@@ -127,7 +127,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.9-py311h13f8228_0.conda",
-            "downloads": 145,
+            "downloads": 147,
             "platform": "linux-64",
             "python": "3.11",
             "upload_time": "2026-07-08 07:14:00.171000+00:00",
@@ -135,7 +135,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.9-py311h13f8228_1.conda",
-            "downloads": 131,
+            "downloads": 134,
             "platform": "linux-64",
             "python": "3.11",
             "upload_time": "2026-07-13 15:43:15.203000+00:00",
@@ -143,7 +143,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.9-py312h9639c01_0.conda",
-            "downloads": 144,
+            "downloads": 146,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-07-08 07:13:57.132000+00:00",
@@ -151,7 +151,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.9-py312h9639c01_1.conda",
-            "downloads": 128,
+            "downloads": 131,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-07-13 15:43:10.043000+00:00",
@@ -159,7 +159,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.9-py313hfeada96_0.conda",
-            "downloads": 144,
+            "downloads": 146,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-07-08 07:13:54.160000+00:00",
@@ -167,7 +167,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.1.9-py313hfeada96_1.conda",
-            "downloads": 130,
+            "downloads": 132,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-07-13 15:43:12.674000+00:00",
@@ -247,7 +247,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.1.9-py310hcb0f2e8_0.conda",
-            "downloads": 47,
+            "downloads": 49,
             "platform": "osx-arm64",
             "python": "3.10",
             "upload_time": "2026-07-08 07:13:08.302000+00:00",
@@ -271,7 +271,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.1.9-py311h96f8d8c_1.conda",
-            "downloads": 50,
+            "downloads": 52,
             "platform": "osx-arm64",
             "python": "3.11",
             "upload_time": "2026-07-13 15:44:57.483000+00:00",
@@ -279,7 +279,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.1.9-py312h8615eaa_0.conda",
-            "downloads": 50,
+            "downloads": 52,
             "platform": "osx-arm64",
             "python": "3.12",
             "upload_time": "2026-07-08 07:13:03.076000+00:00",
@@ -295,7 +295,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.1.9-py313hc2bdd96_0.conda",
-            "downloads": 46,
+            "downloads": 48,
             "platform": "osx-arm64",
             "python": "3.13",
             "upload_time": "2026-07-08 07:12:59.952000+00:00",
@@ -303,7 +303,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.1.9-py313hc2bdd96_1.conda",
-            "downloads": 46,
+            "downloads": 47,
             "platform": "osx-arm64",
             "python": "3.13",
             "upload_time": "2026-07-13 15:44:55.501000+00:00",
@@ -311,7 +311,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.2.0-py314h118bc1c_0.conda",
-            "downloads": 126,
+            "downloads": 129,
             "platform": "linux-64",
             "python": "3.14",
             "upload_time": "2026-07-17 14:18:19.745000+00:00",
@@ -335,7 +335,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.2.1-py314h118bc1c_0.conda",
-            "downloads": 129,
+            "downloads": 132,
             "platform": "linux-64",
             "python": "3.14",
             "upload_time": "2026-07-20 15:28:56.541000+00:00",
@@ -351,7 +351,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.2.1-py314h6bd33b9_0.conda",
-            "downloads": 50,
+            "downloads": 51,
             "platform": "osx-arm64",
             "python": "3.14",
             "upload_time": "2026-07-20 15:29:14.563000+00:00",
@@ -359,7 +359,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.2.2-py310hfe4f656_1.conda",
-            "downloads": 67,
+            "downloads": 70,
             "platform": "linux-64",
             "python": "3.10",
             "upload_time": "2026-10-21 22:40:18.730000+00:00",
@@ -367,7 +367,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.2.2-py311h13f8228_1.conda",
-            "downloads": 61,
+            "downloads": 64,
             "platform": "linux-64",
             "python": "3.11",
             "upload_time": "2026-10-21 22:40:25.507000+00:00",
@@ -375,7 +375,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.2.2-py312h9639c01_1.conda",
-            "downloads": 60,
+            "downloads": 63,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-10-21 22:40:21.993000+00:00",
@@ -383,7 +383,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.2.2-py313hfeada96_1.conda",
-            "downloads": 173,
+            "downloads": 192,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-10-21 22:40:29.235000+00:00",
@@ -391,7 +391,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.2.2-py314h118bc1c_0.conda",
-            "downloads": 295,
+            "downloads": 298,
             "platform": "linux-64",
             "python": "3.14",
             "upload_time": "2026-07-24 08:38:04.638000+00:00",
@@ -399,7 +399,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.2.2-py310hdf9d5a2_1.conda",
-            "downloads": 57,
+            "downloads": 58,
             "platform": "linux-aarch64",
             "python": "3.10",
             "upload_time": "2026-08-09 07:53:21.981000+00:00",
@@ -407,7 +407,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.2.2-py311h7696b9a_1.conda",
-            "downloads": 56,
+            "downloads": 58,
             "platform": "linux-aarch64",
             "python": "3.11",
             "upload_time": "2026-08-09 07:55:05.032000+00:00",
@@ -415,7 +415,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.2.2-py312h2c93283_1.conda",
-            "downloads": 54,
+            "downloads": 56,
             "platform": "linux-aarch64",
             "python": "3.12",
             "upload_time": "2026-08-09 07:53:55.055000+00:00",
@@ -423,7 +423,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.2.2-py313h6b429ba_1.conda",
-            "downloads": 54,
+            "downloads": 56,
             "platform": "linux-aarch64",
             "python": "3.13",
             "upload_time": "2026-08-09 07:54:43.154000+00:00",
@@ -471,7 +471,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.2.2-py310hcb0f2e8_1.conda",
-            "downloads": 46,
+            "downloads": 47,
             "platform": "osx-arm64",
             "python": "3.10",
             "upload_time": "2026-08-09 07:55:14.110000+00:00",
@@ -503,7 +503,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.2.2-py314h6bd33b9_0.conda",
-            "downloads": 44,
+            "downloads": 45,
             "platform": "osx-arm64",
             "python": "3.14",
             "upload_time": "2026-07-24 08:42:24.126000+00:00",
@@ -511,7 +511,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.4.1-py310hfe4f656_0.conda",
-            "downloads": 394,
+            "downloads": 398,
             "platform": "linux-64",
             "python": "3.10",
             "upload_time": "2026-09-04 13:29:49.453000+00:00",
@@ -519,7 +519,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.4.1-py311h13f8228_0.conda",
-            "downloads": 380,
+            "downloads": 382,
             "platform": "linux-64",
             "python": "3.11",
             "upload_time": "2026-09-04 13:29:56.315000+00:00",
@@ -527,7 +527,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.4.1-py312h9639c01_0.conda",
-            "downloads": 380,
+            "downloads": 382,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-09-04 13:29:52.702000+00:00",
@@ -535,7 +535,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.4.1-py313hfeada96_0.conda",
-            "downloads": 381,
+            "downloads": 383,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-09-04 13:29:59.687000+00:00",
@@ -543,7 +543,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.4.1-py310hdf9d5a2_0.conda",
-            "downloads": 365,
+            "downloads": 366,
             "platform": "linux-aarch64",
             "python": "3.10",
             "upload_time": "2026-09-04 13:28:52.513000+00:00",
@@ -551,7 +551,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.4.1-py311h7696b9a_0.conda",
-            "downloads": 366,
+            "downloads": 367,
             "platform": "linux-aarch64",
             "python": "3.11",
             "upload_time": "2026-09-04 13:28:50.481000+00:00",
@@ -559,7 +559,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.4.1-py312h2c93283_0.conda",
-            "downloads": 371,
+            "downloads": 372,
             "platform": "linux-aarch64",
             "python": "3.12",
             "upload_time": "2026-09-04 13:28:56.585000+00:00",
@@ -567,7 +567,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.4.1-py313h6b429ba_0.conda",
-            "downloads": 364,
+            "downloads": 366,
             "platform": "linux-aarch64",
             "python": "3.13",
             "upload_time": "2026-09-04 13:28:46.482000+00:00",
@@ -583,7 +583,7 @@
           },
           {
             "basename": "osx-64/dotmatch-0.4.1-py311h5061d0e_0.conda",
-            "downloads": 351,
+            "downloads": 352,
             "platform": "osx-64",
             "python": "3.11",
             "upload_time": "2026-09-04 13:33:46.660000+00:00",
@@ -599,7 +599,7 @@
           },
           {
             "basename": "osx-64/dotmatch-0.4.1-py313hda89df1_0.conda",
-            "downloads": 346,
+            "downloads": 347,
             "platform": "osx-64",
             "python": "3.13",
             "upload_time": "2026-09-04 13:33:51.050000+00:00",
@@ -615,7 +615,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.4.1-py311h96f8d8c_0.conda",
-            "downloads": 356,
+            "downloads": 357,
             "platform": "osx-arm64",
             "python": "3.11",
             "upload_time": "2026-09-04 13:30:28.070000+00:00",
@@ -631,7 +631,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.4.1-py313hc2bdd96_0.conda",
-            "downloads": 356,
+            "downloads": 357,
             "platform": "osx-arm64",
             "python": "3.13",
             "upload_time": "2026-09-04 13:30:30.283000+00:00",
@@ -639,7 +639,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.5.0-py310hfe4f656_0.conda",
-            "downloads": 78,
+            "downloads": 82,
             "platform": "linux-64",
             "python": "3.10",
             "upload_time": "2026-09-09 01:14:14.273000+00:00",
@@ -647,7 +647,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.5.0-py311h13f8228_0.conda",
-            "downloads": 70,
+            "downloads": 72,
             "platform": "linux-64",
             "python": "3.11",
             "upload_time": "2026-09-09 01:14:16.345000+00:00",
@@ -655,7 +655,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.5.0-py312h9639c01_0.conda",
-            "downloads": 72,
+            "downloads": 74,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-09-09 01:14:09.874000+00:00",
@@ -663,7 +663,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.5.0-py313hfeada96_0.conda",
-            "downloads": 90,
+            "downloads": 93,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-09-09 01:14:12.046000+00:00",
@@ -671,7 +671,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.5.0-py310hdf9d5a2_0.conda",
-            "downloads": 59,
+            "downloads": 60,
             "platform": "linux-aarch64",
             "python": "3.10",
             "upload_time": "2026-09-09 01:13:40.673000+00:00",
@@ -679,7 +679,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.5.0-py311h7696b9a_0.conda",
-            "downloads": 64,
+            "downloads": 65,
             "platform": "linux-aarch64",
             "python": "3.11",
             "upload_time": "2026-09-09 01:13:42.785000+00:00",
@@ -687,7 +687,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.5.0-py312h2c93283_0.conda",
-            "downloads": 69,
+            "downloads": 71,
             "platform": "linux-aarch64",
             "python": "3.12",
             "upload_time": "2026-09-09 01:13:38.586000+00:00",
@@ -695,7 +695,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.5.0-py313h6b429ba_0.conda",
-            "downloads": 54,
+            "downloads": 55,
             "platform": "linux-aarch64",
             "python": "3.13",
             "upload_time": "2026-09-09 01:13:45.815000+00:00",
@@ -711,7 +711,7 @@
           },
           {
             "basename": "osx-64/dotmatch-0.5.0-py311h5061d0e_0.conda",
-            "downloads": 43,
+            "downloads": 44,
             "platform": "osx-64",
             "python": "3.11",
             "upload_time": "2026-09-09 01:17:25.363000+00:00",
@@ -727,7 +727,7 @@
           },
           {
             "basename": "osx-64/dotmatch-0.5.0-py313hda89df1_0.conda",
-            "downloads": 43,
+            "downloads": 45,
             "platform": "osx-64",
             "python": "3.13",
             "upload_time": "2026-09-09 01:17:31.689000+00:00",
@@ -759,7 +759,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.5.0-py313hc2bdd96_0.conda",
-            "downloads": 1981,
+            "downloads": 1982,
             "platform": "osx-arm64",
             "python": "3.13",
             "upload_time": "2026-09-14 01:00:44.101000+00:00",
@@ -799,7 +799,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.6.3-py310hfe4f656_0.conda",
-            "downloads": 572,
+            "downloads": 575,
             "platform": "linux-64",
             "python": "3.10",
             "upload_time": "2026-09-28 22:14:06.915000+00:00",
@@ -807,7 +807,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.6.3-py311h13f8228_0.conda",
-            "downloads": 565,
+            "downloads": 567,
             "platform": "linux-64",
             "python": "3.11",
             "upload_time": "2026-09-28 22:14:13.265000+00:00",
@@ -815,7 +815,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.6.3-py312h9639c01_0.conda",
-            "downloads": 563,
+            "downloads": 565,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-09-28 22:14:11.294000+00:00",
@@ -823,7 +823,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.6.3-py313hfeada96_0.conda",
-            "downloads": 558,
+            "downloads": 560,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-09-28 22:14:09.482000+00:00",
@@ -831,7 +831,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.6.3-py310hdf9d5a2_0.conda",
-            "downloads": 553,
+            "downloads": 554,
             "platform": "linux-aarch64",
             "python": "3.10",
             "upload_time": "2026-09-28 22:13:52.783000+00:00",
@@ -839,7 +839,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.6.3-py311h7696b9a_0.conda",
-            "downloads": 550,
+            "downloads": 551,
             "platform": "linux-aarch64",
             "python": "3.11",
             "upload_time": "2026-09-28 22:13:59.619000+00:00",
@@ -847,7 +847,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.6.3-py312h2c93283_0.conda",
-            "downloads": 556,
+            "downloads": 557,
             "platform": "linux-aarch64",
             "python": "3.12",
             "upload_time": "2026-09-28 22:14:04.274000+00:00",
@@ -855,7 +855,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.6.3-py313h6b429ba_0.conda",
-            "downloads": 554,
+            "downloads": 555,
             "platform": "linux-aarch64",
             "python": "3.13",
             "upload_time": "2026-09-28 22:14:02.115000+00:00",
@@ -895,7 +895,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.6.3-py310hcb0f2e8_0.conda",
-            "downloads": 534,
+            "downloads": 535,
             "platform": "osx-arm64",
             "python": "3.10",
             "upload_time": "2026-09-28 22:14:33.576000+00:00",
@@ -919,7 +919,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.6.3-py313hc2bdd96_0.conda",
-            "downloads": 532,
+            "downloads": 533,
             "platform": "osx-arm64",
             "python": "3.13",
             "upload_time": "2026-09-28 22:14:35.961000+00:00",
@@ -927,7 +927,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.6.4-py310hfe4f656_0.conda",
-            "downloads": 468,
+            "downloads": 471,
             "platform": "linux-64",
             "python": "3.10",
             "upload_time": "2026-09-30 00:34:56.369000+00:00",
@@ -935,7 +935,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.6.4-py311h13f8228_0.conda",
-            "downloads": 465,
+            "downloads": 467,
             "platform": "linux-64",
             "python": "3.11",
             "upload_time": "2026-09-30 00:34:52.917000+00:00",
@@ -943,7 +943,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.6.4-py312h9639c01_0.conda",
-            "downloads": 457,
+            "downloads": 459,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-09-30 00:34:49.565000+00:00",
@@ -951,7 +951,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.6.4-py313hfeada96_0.conda",
-            "downloads": 466,
+            "downloads": 468,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-09-30 00:34:59.677000+00:00",
@@ -959,7 +959,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.6.4-py310hdf9d5a2_0.conda",
-            "downloads": 451,
+            "downloads": 452,
             "platform": "linux-aarch64",
             "python": "3.10",
             "upload_time": "2026-09-30 00:34:25.007000+00:00",
@@ -967,7 +967,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.6.4-py311h7696b9a_0.conda",
-            "downloads": 447,
+            "downloads": 448,
             "platform": "linux-aarch64",
             "python": "3.11",
             "upload_time": "2026-09-30 00:34:30.364000+00:00",
@@ -975,7 +975,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.6.4-py312h2c93283_0.conda",
-            "downloads": 450,
+            "downloads": 451,
             "platform": "linux-aarch64",
             "python": "3.12",
             "upload_time": "2026-09-30 00:34:39.572000+00:00",
@@ -983,7 +983,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.6.4-py313h6b429ba_0.conda",
-            "downloads": 442,
+            "downloads": 443,
             "platform": "linux-aarch64",
             "python": "3.13",
             "upload_time": "2026-09-30 00:34:32.685000+00:00",
@@ -1031,7 +1031,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.6.4-py311h96f8d8c_0.conda",
-            "downloads": 429,
+            "downloads": 430,
             "platform": "osx-arm64",
             "python": "3.11",
             "upload_time": "2026-09-30 00:34:24.443000+00:00",
@@ -1047,7 +1047,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.6.4-py313hc2bdd96_0.conda",
-            "downloads": 430,
+            "downloads": 431,
             "platform": "osx-arm64",
             "python": "3.13",
             "upload_time": "2026-09-30 00:34:27.421000+00:00",
@@ -1055,7 +1055,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.7.0-py310hfe4f656_0.conda",
-            "downloads": 72,
+            "downloads": 75,
             "platform": "linux-64",
             "python": "3.10",
             "upload_time": "2026-10-06 09:15:16.098000+00:00",
@@ -1063,7 +1063,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.7.0-py311h13f8228_0.conda",
-            "downloads": 72,
+            "downloads": 74,
             "platform": "linux-64",
             "python": "3.11",
             "upload_time": "2026-10-06 09:15:20.861000+00:00",
@@ -1071,7 +1071,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.7.0-py312h9639c01_0.conda",
-            "downloads": 62,
+            "downloads": 64,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-10-06 09:15:23.425000+00:00",
@@ -1079,7 +1079,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.7.0-py313hfeada96_0.conda",
-            "downloads": 91,
+            "downloads": 94,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-10-06 09:15:18.463000+00:00",
@@ -1087,7 +1087,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.7.0-py310hdf9d5a2_0.conda",
-            "downloads": 51,
+            "downloads": 52,
             "platform": "linux-aarch64",
             "python": "3.10",
             "upload_time": "2026-10-06 09:14:35.538000+00:00",
@@ -1095,7 +1095,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.7.0-py311h7696b9a_0.conda",
-            "downloads": 49,
+            "downloads": 50,
             "platform": "linux-aarch64",
             "python": "3.11",
             "upload_time": "2026-10-06 09:14:31.128000+00:00",
@@ -1103,7 +1103,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.7.0-py312h2c93283_0.conda",
-            "downloads": 58,
+            "downloads": 59,
             "platform": "linux-aarch64",
             "python": "3.12",
             "upload_time": "2026-10-06 09:14:43.388000+00:00",
@@ -1111,7 +1111,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.7.0-py313h6b429ba_0.conda",
-            "downloads": 49,
+            "downloads": 50,
             "platform": "linux-aarch64",
             "python": "3.13",
             "upload_time": "2026-10-06 09:14:38.181000+00:00",
@@ -1175,7 +1175,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.7.0-py313hc2bdd96_0.conda",
-            "downloads": 39,
+            "downloads": 40,
             "platform": "osx-arm64",
             "python": "3.13",
             "upload_time": "2026-10-06 09:15:36.043000+00:00",
@@ -1183,7 +1183,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.8.0-py310hfe4f656_0.conda",
-            "downloads": 24,
+            "downloads": 34,
             "platform": "linux-64",
             "python": "3.10",
             "upload_time": "2026-12-21 00:48:57.193000+00:00",
@@ -1191,7 +1191,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.8.0-py311h13f8228_0.conda",
-            "downloads": 24,
+            "downloads": 38,
             "platform": "linux-64",
             "python": "3.11",
             "upload_time": "2026-12-21 00:48:53.336000+00:00",
@@ -1199,7 +1199,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.8.0-py312h9639c01_0.conda",
-            "downloads": 24,
+            "downloads": 34,
             "platform": "linux-64",
             "python": "3.12",
             "upload_time": "2026-12-21 00:48:49.403000+00:00",
@@ -1207,7 +1207,7 @@
           },
           {
             "basename": "linux-64/dotmatch-0.8.0-py313hfeada96_0.conda",
-            "downloads": 24,
+            "downloads": 38,
             "platform": "linux-64",
             "python": "3.13",
             "upload_time": "2026-12-21 00:49:00.558000+00:00",
@@ -1215,7 +1215,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.8.0-py310hdf9d5a2_0.conda",
-            "downloads": 21,
+            "downloads": 26,
             "platform": "linux-aarch64",
             "python": "3.10",
             "upload_time": "2026-12-21 00:54:02.462000+00:00",
@@ -1223,7 +1223,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.8.0-py311h7696b9a_0.conda",
-            "downloads": 23,
+            "downloads": 28,
             "platform": "linux-aarch64",
             "python": "3.11",
             "upload_time": "2026-12-21 00:54:05.776000+00:00",
@@ -1231,7 +1231,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.8.0-py312h2c93283_0.conda",
-            "downloads": 21,
+            "downloads": 29,
             "platform": "linux-aarch64",
             "python": "3.12",
             "upload_time": "2026-12-21 00:54:10.112000+00:00",
@@ -1239,7 +1239,7 @@
           },
           {
             "basename": "linux-aarch64/dotmatch-0.8.0-py313h6b429ba_0.conda",
-            "downloads": 21,
+            "downloads": 26,
             "platform": "linux-aarch64",
             "python": "3.13",
             "upload_time": "2026-12-21 00:54:13.482000+00:00",
@@ -1247,7 +1247,7 @@
           },
           {
             "basename": "osx-64/dotmatch-0.8.0-py310hdd601c5_0.conda",
-            "downloads": 21,
+            "downloads": 24,
             "platform": "osx-64",
             "python": "3.10",
             "upload_time": "2026-12-21 00:51:05.372000+00:00",
@@ -1255,7 +1255,7 @@
           },
           {
             "basename": "osx-64/dotmatch-0.8.0-py311h5061d0e_0.conda",
-            "downloads": 21,
+            "downloads": 24,
             "platform": "osx-64",
             "python": "3.11",
             "upload_time": "2026-12-21 00:51:15.101000+00:00",
@@ -1263,7 +1263,7 @@
           },
           {
             "basename": "osx-64/dotmatch-0.8.0-py312h616936a_0.conda",
-            "downloads": 21,
+            "downloads": 24,
             "platform": "osx-64",
             "python": "3.12",
             "upload_time": "2026-12-21 00:51:20.889000+00:00",
@@ -1271,7 +1271,7 @@
           },
           {
             "basename": "osx-64/dotmatch-0.8.0-py313hda89df1_0.conda",
-            "downloads": 21,
+            "downloads": 24,
             "platform": "osx-64",
             "python": "3.13",
             "upload_time": "2026-12-21 00:51:10.233000+00:00",
@@ -1279,7 +1279,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.8.0-py310hcb0f2e8_0.conda",
-            "downloads": 21,
+            "downloads": 25,
             "platform": "osx-arm64",
             "python": "3.10",
             "upload_time": "2026-12-21 01:17:37.858000+00:00",
@@ -1287,7 +1287,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.8.0-py311h96f8d8c_0.conda",
-            "downloads": 20,
+            "downloads": 24,
             "platform": "osx-arm64",
             "python": "3.11",
             "upload_time": "2026-12-21 01:17:35.306000+00:00",
@@ -1295,7 +1295,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.8.0-py312h8615eaa_0.conda",
-            "downloads": 21,
+            "downloads": 25,
             "platform": "osx-arm64",
             "python": "3.12",
             "upload_time": "2026-12-21 01:17:29.351000+00:00",
@@ -1303,7 +1303,7 @@
           },
           {
             "basename": "osx-arm64/dotmatch-0.8.0-py313hc2bdd96_0.conda",
-            "downloads": 20,
+            "downloads": 24,
             "platform": "osx-arm64",
             "python": "3.13",
             "upload_time": "2026-12-21 01:17:32.725000+00:00",
@@ -1313,51 +1313,51 @@
         "by_platform": {
           "linux-64": {
             "artifact_files": 43,
-            "downloads": 8808
+            "downloads": 8974
           },
           "linux-aarch64": {
             "artifact_files": 28,
-            "downloads": 6229
+            "downloads": 6281
           },
           "osx-64": {
             "artifact_files": 49,
-            "downloads": 9812
+            "downloads": 9829
           },
           "osx-arm64": {
             "artifact_files": 41,
-            "downloads": 14247
+            "downloads": 14283
           }
         },
         "by_python": {
           "3.10": {
             "artifact_files": 35,
-            "downloads": 9266
+            "downloads": 9323
           },
           "3.11": {
             "artifact_files": 35,
-            "downloads": 9213
+            "downloads": 9270
           },
           "3.12": {
             "artifact_files": 35,
-            "downloads": 9207
+            "downloads": 9260
           },
           "3.13": {
             "artifact_files": 35,
-            "downloads": 9316
+            "downloads": 9396
           },
           "3.14": {
             "artifact_files": 18,
-            "downloads": 1772
+            "downloads": 1793
           },
           "not_applicable": {
             "artifact_files": 3,
-            "downloads": 322
+            "downloads": 325
           }
         },
         "by_version": {
           "0.1.2": {
             "artifact_files": 2,
-            "downloads": 226
+            "downloads": 229
           },
           "0.1.3": {
             "artifact_files": 1,
@@ -1365,39 +1365,39 @@
           },
           "0.1.4": {
             "artifact_files": 2,
-            "downloads": 200
+            "downloads": 203
           },
           "0.1.7": {
             "artifact_files": 3,
-            "downloads": 212
+            "downloads": 216
           },
           "0.1.8": {
             "artifact_files": 3,
-            "downloads": 332
+            "downloads": 335
           },
           "0.1.9": {
             "artifact_files": 25,
-            "downloads": 2408
+            "downloads": 2436
           },
           "0.2.0": {
             "artifact_files": 3,
-            "downloads": 251
+            "downloads": 254
           },
           "0.2.1": {
             "artifact_files": 3,
-            "downloads": 254
+            "downloads": 258
           },
           "0.2.2": {
             "artifact_files": 19,
-            "downloads": 1371
+            "downloads": 1411
           },
           "0.4.1": {
             "artifact_files": 16,
-            "downloads": 5819
+            "downloads": 5838
           },
           "0.5.0": {
             "artifact_files": 16,
-            "downloads": 8656
+            "downloads": 8676
           },
           "0.6.2": {
             "artifact_files": 4,
@@ -1405,25 +1405,25 @@
           },
           "0.6.3": {
             "artifact_files": 16,
-            "downloads": 8777
+            "downloads": 8792
           },
           "0.6.4": {
             "artifact_files": 16,
-            "downloads": 7133
+            "downloads": 7148
           },
           "0.7.0": {
             "artifact_files": 16,
-            "downloads": 846
+            "downloads": 861
           },
           "0.8.0": {
             "artifact_files": 16,
-            "downloads": 348
+            "downloads": 447
           }
         },
-        "total_downloads": 39096
+        "total_downloads": 39367
       },
       "classification": "mixed_unknown",
-      "download_count_reported_by_provider": 39095,
+      "download_count_reported_by_provider": 39366,
       "human_discovery_indicators": [],
       "latest_version": "0.8.0",
       "metadata_updated_at": "2026-12-21 01:17:38.363000+00:00",
@@ -1442,34 +1442,6 @@
         "by_platform": {},
         "by_version": {},
         "daily_downloads": [
-          {
-            "date": "2026-09-20",
-            "downloads": 7
-          },
-          {
-            "date": "2026-09-21",
-            "downloads": 0
-          },
-          {
-            "date": "2026-09-22",
-            "downloads": 27
-          },
-          {
-            "date": "2026-09-23",
-            "downloads": 0
-          },
-          {
-            "date": "2026-09-24",
-            "downloads": 0
-          },
-          {
-            "date": "2026-09-25",
-            "downloads": 54
-          },
-          {
-            "date": "2026-09-26",
-            "downloads": 0
-          },
           {
             "date": "2026-09-27",
             "downloads": 27
@@ -1809,11 +1781,39 @@
           {
             "date": "2026-12-20",
             "downloads": 99
+          },
+          {
+            "date": "2026-12-21",
+            "downloads": 247
+          },
+          {
+            "date": "2026-12-22",
+            "downloads": 21
+          },
+          {
+            "date": "2026-12-23",
+            "downloads": 29
+          },
+          {
+            "date": "2026-12-24",
+            "downloads": 24
+          },
+          {
+            "date": "2026-12-25",
+            "downloads": 107
+          },
+          {
+            "date": "2026-12-26",
+            "downloads": 111
+          },
+          {
+            "date": "2026-12-27",
+            "downloads": 186
           }
         ],
         "fetch_error": null,
-        "observed_end": "2026-12-20",
-        "observed_start": "2026-09-20",
+        "observed_end": "2026-12-27",
+        "observed_start": "2026-09-27",
         "tag_count": 63,
         "tag_names": [
           "0.1.2--h118bc1c_0",
@@ -1880,11 +1880,11 @@
           "0.8.0--py313hfeada96_0",
           "0.8.0--py313hfeada96_0-amd64"
         ],
-        "total_downloads": 3276
+        "total_downloads": 3913
       },
       "classification": "mixed_unknown",
       "count_source_url": "https://quay.io/api/v1/repository/biocontainers/dotmatch?includeStats=true",
-      "download_count_reported_by_provider": 3276,
+      "download_count_reported_by_provider": 3913,
       "fetch_error": null,
       "human_discovery_indicators": [],
       "included_in_aggregate_total": true,
@@ -3196,8 +3196,8 @@
         "the retained series explicitly excludes mirrors but does not identify clients or workflows"
       ],
       "classification": "mixed_unknown",
-      "cumulative_downloads_excluding_mirrors": 5449,
-      "current_window_downloads_excluding_mirrors": 4986,
+      "cumulative_downloads_excluding_mirrors": 5457,
+      "current_window_downloads_excluding_mirrors": 4969,
       "daily_downloads_excluding_mirrors": [
         {
           "date": "2026-06-05",
@@ -3874,6 +3874,26 @@
         {
           "date": "2026-12-19",
           "downloads": 17
+        },
+        {
+          "date": "2026-12-22",
+          "downloads": 2
+        },
+        {
+          "date": "2026-12-23",
+          "downloads": 1
+        },
+        {
+          "date": "2026-12-24",
+          "downloads": 1
+        },
+        {
+          "date": "2026-12-25",
+          "downloads": 3
+        },
+        {
+          "date": "2026-12-26",
+          "downloads": 1
         }
       ],
       "human_discovery_indicators": [],
@@ -3881,7 +3901,7 @@
       "metric": "observed cumulative downloads excluding mirrors from retained daily series",
       "recent_availability": "available",
       "recent_fetch_error": null,
-      "recent_month_downloads": 389,
+      "recent_month_downloads": 352,
       "recent_source_url": "https://pypistats.org/api/packages/dotmatch/recent?period=month",
       "series_scope": "dated observations retained from the public metrics snapshot; starts at the first retained snapshot and is not a provider lifetime counter",
       "source_url": "https://pypistats.org/api/packages/dotmatch/overall?mirrors=false"
@@ -3897,13 +3917,13 @@
         "by_platform": {
           "source_or_archive": {
             "artifact_files": 1,
-            "downloads": 26
+            "downloads": 29
           }
         },
         "by_version": {
           "0.2.2": {
             "artifact_files": 1,
-            "downloads": 26
+            "downloads": 29
           }
         },
         "doi": "10.5281/zenodo.21511337",
@@ -3917,15 +3937,15 @@
             "size": 17462604
           }
         ],
-        "provider_unique_downloads": 24,
-        "provider_views": 1519,
+        "provider_unique_downloads": 27,
+        "provider_views": 1656,
         "record_id": 21511337,
-        "total_downloads": 26,
+        "total_downloads": 29,
         "version": "0.2.2"
       },
       "classification": "mixed_unknown",
       "count_source_url": "https://zenodo.org/api/records/21511337",
-      "download_count_reported_by_provider": 26,
+      "download_count_reported_by_provider": 29,
       "fetch_error": null,
       "human_discovery_indicators": [
         "record views are retained as discovery context, not download evidence"
