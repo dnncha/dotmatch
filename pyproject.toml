@@ -47,8 +47,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-pandas = ["pandas>=1.0"]
-anndata = ["anndata>=0.8", "pandas>=1.0"]
+pandas = ["pandas>=2.3.3"]
+anndata = ["anndata>=0.8", "pandas>=2.3.3"]
 polars = ["polars>=0.19"]
 multiqc = ["multiqc>=1.35"]
 dev = [
@@ -58,7 +58,7 @@ dev = [
     "mypy>=1.10",
     "ruff>=0.5",
     "typing-extensions>=4.0",
-    "pandas>=1.0",
+    "pandas>=2.3.3",
     "anndata>=0.8",
     "polars>=0.19",
     "multiqc>=1.35",
