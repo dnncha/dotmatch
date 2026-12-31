@@ -30,7 +30,7 @@ jobs:
           cache: pip
           cache-dependency-path: .github/workflows/site-validation.yml
       - name: Cache Next.js build output
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .next/cache
           key: dotmatch-nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'lib/**', 'next.config.ts') }}
@@ -39,7 +39,7 @@ jobs:
             dotmatch-nextjs-${{ runner.os }}-
       - name: Cache Playwright Chromium browser
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: dotmatch-playwright-${{ runner.os }}-1.55.0

@@ -99,7 +99,7 @@ jobs:
             planemo
             pip
       - name: Cache Planemo Galaxy installation
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.planemo
           key: planemo-galaxy-${{ runner.os }}-${{ hashFiles('.github/workflows/workflow-ecosystem.yml') }}
