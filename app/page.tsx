@@ -102,19 +102,8 @@ export default function Home() {
             <div className={styles.secondaryLinks}>
               <a className={styles.textLink} href={sitePath("tools/library-safety")}>Check a library</a>
               <a className={styles.textLink} href={sitePath("tools/compare-counts")}>Compare count tables</a>
-              <a
-                className={styles.textLink}
-                href={siteAsset("examples/assignment-review/report.html")}
-              >
-                Open example report
-              </a>
-              <a className={styles.textLink} href="#guide-counter-benchmark">See the 1M-read CLI benchmark</a>
+              <a className={styles.textLink} href="#guide-counter-benchmark">1M-read CLI benchmark</a>
             </div>
-            <p className={styles.facts}>
-              <span>Free and open source</span>
-              <span>No installation or signup</span>
-              <span>Example data included</span>
-            </p>
           </div>
           <AssignmentDemo />
         </section>

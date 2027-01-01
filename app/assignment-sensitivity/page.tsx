@@ -62,10 +62,8 @@ export default function SensitivityPage() {
               Download example files
             </a>
           </div>
-          <p className={styles.note}>
-            Browser preview of the bundled nine-read synthetic example, computed
-            with DotMatch’s native matcher; the installed sensitivity command
-            still writes its static report.
+          <p className={styles.caption}>
+            Synthetic nine-read example computed with DotMatch’s native matcher.
           </p>
         </header>
         <section className={styles.section} aria-labelledby="try-review">
@@ -221,7 +219,7 @@ export default function SensitivityPage() {
             <code>--write-read-changes</code> to record changed read IDs and
             calls without copying raw sequences.
           </p>
-          <details>
+          <details className={styles.detail}>
             <summary>Open an existing run in the interactive viewer</summary>
             <p>
               From a current <a href={`${repoUrl}/tree/main`}>source checkout</a>,

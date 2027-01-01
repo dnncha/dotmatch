@@ -13,7 +13,7 @@ const path = "tools/compare-counts";
 const name = "Compare count tables";
 const description =
   "Find changed counts even when totals agree. Compare two TSV files by row ID and sample name in your browser.";
-export const metadata = pageMetadata(name, description, path);
+export const metadata = pageMetadata(`${name} | DotMatch`, description, path);
 
 export default function ComparePage() {
   const example = ["baseline", "candidate"].map((key) =>

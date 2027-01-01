@@ -1,12 +1,13 @@
-import { MobileNavigation } from "./mobile-navigation";
+import { DesktopNavigation, MobileNavigation } from "./mobile-navigation";
 import { docsUrl, repoUrl, sitePath, conceptDoi } from "./site-metadata";
 import styles from "./research.module.css";
 
 const links = [
   ["Count reads", sitePath("tools/count")],
+  ["Compare counts", sitePath("tools/compare-counts")],
+  ["Library checker", sitePath("tools/library-safety")],
   ["CRISPR counting", sitePath("crispr-guide-counting")],
   ["Sensitivity", sitePath("assignment-sensitivity")],
-  ["Library checker", sitePath("tools/library-safety")],
 ] as const;
 
 export function ResearchHeader() {
@@ -21,15 +22,7 @@ export function ResearchHeader() {
             <span className="brand-mark" aria-hidden="true" />
             <span>DotMatch</span>
           </a>
-          <nav className="desktop-nav" aria-label="Primary navigation">
-            {links.map(([label, href]) => (
-              <a key={href} href={href}>
-                {label}
-              </a>
-            ))}
-            <a href={docsUrl}>Docs</a>
-            <a href={repoUrl}>GitHub</a>
-          </nav>
+          <DesktopNavigation links={links} docsUrl={docsUrl} repoUrl={repoUrl} />
           <MobileNavigation links={links} docsUrl={docsUrl} repoUrl={repoUrl} />
         </div>
       </header>

@@ -1,14 +1,54 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, type FocusEvent } from "react";
+import { basePath } from "./site-metadata";
 
-type MobileNavigationProps = {
+type NavigationProps = {
   links: readonly (readonly [label: string, href: string])[];
   docsUrl: string;
   repoUrl: string;
 };
 
-export function MobileNavigation({ links, docsUrl, repoUrl }: MobileNavigationProps) {
+function normalizePath(value: string): string {
+  const withoutBase =
+    basePath && value.startsWith(basePath)
+      ? value.slice(basePath.length) || "/"
+      : value;
+  const clean = withoutBase.replace(/\/+$/, "");
+  return clean || "/";
+}
+
+function isCurrentRoute(pathname: string | null, href: string): boolean {
+  if (!pathname) return false;
+  return normalizePath(pathname) === normalizePath(href);
+}
+
+export function DesktopNavigation({ links, docsUrl, repoUrl }: NavigationProps) {
+  const pathname = usePathname();
+  return (
+    <nav className="desktop-nav" aria-label="Primary navigation">
+      {links.map(([label, href]) => (
+        <a
+          key={href}
+          href={href}
+          aria-current={isCurrentRoute(pathname, href) ? "page" : undefined}
+        >
+          {label}
+        </a>
+      ))}
+      <a href={docsUrl}>
+        Docs <span className="external-cue" aria-hidden="true">↗</span>
+      </a>
+      <a href={repoUrl}>
+        GitHub <span className="external-cue" aria-hidden="true">↗</span>
+      </a>
+    </nav>
+  );
+}
+
+export function MobileNavigation({ links, docsUrl, repoUrl }: NavigationProps) {
+  const pathname = usePathname();
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
 
@@ -55,10 +95,21 @@ export function MobileNavigation({ links, docsUrl, repoUrl }: MobileNavigationPr
       <summary ref={summaryRef}>Menu</summary>
       <nav aria-label="Mobile navigation">
         {links.map(([label, href]) => (
-          <a key={href} href={href} onClick={closeMenu}>{label}</a>
+          <a
+            key={href}
+            href={href}
+            aria-current={isCurrentRoute(pathname, href) ? "page" : undefined}
+            onClick={closeMenu}
+          >
+            {label}
+          </a>
         ))}
-        <a href={docsUrl} onClick={closeMenu}>Docs</a>
-        <a href={repoUrl} onClick={closeMenu}>GitHub</a>
+        <a href={docsUrl} onClick={closeMenu}>
+          Docs <span className="external-cue" aria-hidden="true">↗</span>
+        </a>
+        <a href={repoUrl} onClick={closeMenu}>
+          GitHub <span className="external-cue" aria-hidden="true">↗</span>
+        </a>
       </nav>
     </details>
   );

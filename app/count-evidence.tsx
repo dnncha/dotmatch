@@ -101,7 +101,13 @@ export function CountEvidence({ trials }: { trials: Performance[] }) {
         </div>
       </div>
       <div className={s.summary} aria-live="polite" aria-atomic="true">
-        <p>{mode === "compat" ? "guide-counter" : "The earlier build"} took <strong>{ratio.median.toFixed(2)}×</strong> as long at the median <span>({ratio.low.toFixed(2)}–{ratio.high.toFixed(2)}×)</span></p>
+        <p>
+          {ratio.median >= 1 ? (
+            <>DotMatch ran <strong>{ratio.median.toFixed(2)}×</strong> faster at the median vs {competitor} <span>({ratio.low.toFixed(2)}–{ratio.high.toFixed(2)}×)</span></>
+          ) : (
+            <>{mode === "compat" ? "guide-counter" : "The earlier build"} ran <strong>{(1 / ratio.median).toFixed(2)}×</strong> faster at the median vs DotMatch <span>({ratio.low.toFixed(2)}–{ratio.high.toFixed(2)}× ratio)</span></>
+          )}
+        </p>
         <p><strong>0</strong> differences in {format(trial.cells)} count cells</p>
       </div>
       <div className={s.measures}>

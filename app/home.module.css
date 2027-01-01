@@ -1,16 +1,20 @@
 .home {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 0 clamp(20px, 4vw, 48px);
+  padding: 0 clamp(16px, 4vw, 48px);
   font-size: 16px;
 }
 
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-  gap: clamp(32px, 4.5vw, 64px);
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  gap: clamp(28px, 4vw, 56px);
   align-items: center;
-  padding: clamp(44px, 6vw, 76px) 0 clamp(36px, 5vw, 56px);
+  padding: clamp(40px, 5.5vw, 72px) 0 clamp(36px, 5vw, 56px);
+}
+
+.hero > div {
+  min-width: 0;
 }
 
 .hero h1 {
@@ -79,11 +83,16 @@
 .secondaryLinks {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 22px;
-  margin-top: 16px;
+  gap: 8px 20px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
 }
 
 .textLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
   color: var(--green-strong);
   font-size: 0.9rem;
   font-weight: 650;
@@ -94,18 +103,6 @@
 
 .textLink:hover {
   color: var(--green);
-}
-
-.facts {
-  margin-top: 24px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  font-size: 0.84rem;
-  color: var(--muted);
-  font-weight: 500;
 }
 
 .instrument {
@@ -134,23 +131,18 @@
 }
 
 .instrumentBadge {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--line);
-  color: var(--green-strong);
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+  color: var(--muted);
   font-size: 0.76rem;
-  font-weight: 620;
+  font-weight: 560;
   white-space: nowrap;
 }
 
 .exampleControls {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 14px 18px 0;
+  flex-wrap: nowrap;
+  gap: 3px;
+  margin: 14px 16px 0;
   padding: 4px;
   border-radius: 10px;
   background: var(--surface-subtle);
@@ -160,16 +152,17 @@
 .exampleControls button {
   flex: 1 1 auto;
   font: inherit;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 580;
   min-height: 40px;
-  padding: 6px 10px;
+  padding: 6px 8px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--muted);
   cursor: pointer;
   border-radius: 7px;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
 .exampleControls button[aria-pressed="true"] {
@@ -247,8 +240,8 @@
 }
 
 .matchRule span:last-child {
-  font-size: 1.05rem;
-  color: var(--line);
+  font-size: 1rem;
+  color: var(--muted);
 }
 
 .verdict {
@@ -379,15 +372,15 @@
   color: #102019;
   border: 1px solid #ffffff;
   border-radius: 6px;
-  min-height: 40px;
-  min-width: 68px;
-  padding: 7px 12px;
+  min-height: 44px;
+  min-width: 72px;
+  padding: 8px 14px;
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.14s ease;
+  transition: background-color 0.14s ease;
 }
 
 .installCommand button:hover {
@@ -772,12 +765,17 @@
   }
 
   .exampleControls {
+    flex-wrap: wrap;
     margin: 12px 14px 0;
   }
 
   .exampleControls button {
     font-size: 0.74rem;
     padding: 6px 8px;
+    min-height: 44px;
+  }
+
+  .textLink {
     min-height: 44px;
   }
 
@@ -796,8 +794,12 @@
     padding-right: 14px;
   }
 
+  .instrumentHeading {
+    flex-wrap: wrap;
+  }
+
   .proofTable table {
-    min-width: 300px;
+    min-width: 0;
     font-size: 0.8rem;
   }
 

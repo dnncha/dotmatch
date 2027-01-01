@@ -402,15 +402,15 @@ export function LibraryExplorer() {
       <div className={`${styles.dropzone}${isDragging ? ` ${styles.dropzoneActive}` : ""}`}>
         <div className={styles.dropzoneCopy}>
           <strong>Drop a local CSV, TSV, or TXT file here</strong>
-          <span>{fileName ? `Loaded locally: ${fileName} (no network upload).` : "Reads file text directly in your browser with zero network uploads."}</span>
+          <span>{fileName ? `Loaded locally: ${fileName}.` : "Supports quoted CSV, TSV, # comments, and standard CRISPR headers."}</span>
         </div>
         <input ref={fileInputRef} id="library-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" className={styles.fileInput} onChange={onFileChange} tabIndex={-1} aria-hidden="true" disabled={busy} />
         <button type="button" className={styles.secondary} onClick={() => fileInputRef.current?.click()} disabled={busy}>Choose local file</button>
       </div>
       <label htmlFor="library-input">Target sequences</label>
       <textarea ref={textareaRef} id="library-input" className={styles.input} value={text} onChange={event => replaceText(event.target.value)} placeholder={example} spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-describedby={error ? "library-help library-error" : "library-help"} aria-invalid={Boolean(error)} />
-      <p id="library-help" className={styles.help}>Choose or drop a .csv, .tsv, or .txt file, or paste one sequence per line, a 2- or 3-column TSV/CSV (target_id, sequence, optional gene), or a quoted CSV/TSV with CLI headers (such as target_id, sgRNA, sequence, guide_seq, and gene in any column order; # comments and extra annotation columns are ignored). Use 8–32 A/C/G/T bases, equal length, at most 2,000 targets. This tool makes no sequence-upload or storage requests.</p>
-      <div className={styles.actions}><button ref={submitButtonRef} type="submit" className={styles.primary} disabled={busy}>{busy ? "Checking library…" : "Check complete library"}</button><button type="button" className={styles.secondary} onClick={() => replaceText(example)}>Load synthetic example</button>{busy ? <button ref={cancelButtonRef} type="button" className={styles.secondary} onClick={cancel}>Cancel</button> : <button ref={clearButtonRef} type="button" className={styles.secondary} onClick={clearInput} disabled={!text}>Clear</button>}</div>
+      <p id="library-help" className={styles.help}>Paste one sequence per line, or 2–3 column TSV/CSV (<code>target_id</code>, <code>sequence</code>, optional <code>gene</code>). Use 8–32 equal-length A/C/G/T bases, up to 2,000 targets.</p>
+      <div className={styles.actions}><button ref={submitButtonRef} type="submit" className={styles.primary} disabled={busy}>{busy ? "Checking library…" : "Check complete library"}</button><button type="button" className={styles.secondary} disabled={busy} onClick={() => { replaceText(example); void run(example, ""); }}>Load synthetic example</button>{busy ? <button ref={cancelButtonRef} type="button" className={styles.secondary} onClick={cancel}>Cancel</button> : <button ref={clearButtonRef} type="button" className={styles.secondary} onClick={clearInput} disabled={!text}>Clear</button>}</div>
       {error && <p id="library-error" role="alert" className={styles.error}>{error}</p>}
       <p className={styles.status} aria-hidden="true">{status}</p>
       <p className={styles.srOnly} role="status" aria-live="polite" aria-atomic="true">{liveStatus}</p>

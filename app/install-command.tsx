@@ -2,6 +2,29 @@
 import { useState, useRef, useEffect } from "react";
 import { publishedVersion } from "./site-metadata";
 import styles from "./home.module.css";
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
 export function InstallCommand() {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -14,13 +37,14 @@ export function InstallCommand() {
     [],
   );
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(command);
+    const ok = await copyText(command);
+    if (ok) {
       setCopied(true);
       setFailed(false);
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), 2200);
-    } catch {
+    } else {
+      setCopied(false);
       setFailed(true);
     }
   }

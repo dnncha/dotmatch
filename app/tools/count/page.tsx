@@ -4,7 +4,7 @@ import { Counter } from "./counter";
 import styles from "./counter.module.css";
 
 const path = "tools/count";
-const name = "Count FASTQ reads in your browser";
+const name = "Count FASTQ reads | DotMatch";
 const description = "Run DotMatch locally on FASTQ or FASTQ.gz files. Compare three assignment rules on the same reads and export counts and checksums.";
 export const metadata = pageMetadata(name, description, path);
 

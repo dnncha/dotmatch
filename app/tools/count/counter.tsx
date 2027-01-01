@@ -144,7 +144,13 @@ export function Counter() {
         <form className={s.setup} onSubmit={event => { event.preventDefault(); start(input); }}>
           <div className={s.formHead}>
             <h2>{input.example ? "Example inputs" : "Your inputs"}</h2>
-            <button type="button" className={s.link} onClick={() => edit(empty)}>{input.example ? "Use my files" : "Clear all"}</button>
+            {!input.example && (input.library || input.files.length > 0) && (
+              <button type="button" className={s.link} onClick={() => edit(empty)}>Clear files</button>
+            )}
+          </div>
+          <div className={s.modeSwitch} role="group" aria-label="Input source">
+            <button type="button" aria-pressed={input.example} onClick={() => { if (!input.example) example(); }}>Example</button>
+            <button type="button" aria-pressed={!input.example} onClick={() => { if (input.example) edit(empty); }}>Your files</button>
           </div>
           {input.example && <button className={s.mobileToggle} type="button" aria-expanded={expanded} aria-controls="count-inputs"
             onClick={() => setExpanded(!expanded)}>{expanded ? "Hide example files" : "Show example files and settings"} <span aria-hidden="true">{expanded ? "−" : "+"}</span></button>}
@@ -161,8 +167,7 @@ export function Counter() {
             </span>
           </label>
           {progress ? <button className={s.secondary} type="button" onClick={() => { stop(); setNotice("Count cancelled. No partial table was saved."); }}>Cancel count</button> :
-          <button type="submit" className={s.primary}>{input.example ? "Run example" : report ? "Count again" : "Count reads"} <span aria-hidden="true">→</span></button>}
-          {!input.example && <button type="button" className={s.link} onClick={() => example()}>Try the built-in example</button>}
+          <button type="submit" className={s.primary}>{input.example ? "Run example" : report ? "Count again" : "Count reads"}</button>}
           {input.example && <details className={s.files}>
             <summary>Download example inputs</summary>
             {[input.library, ...input.files].map(file => file && <button key={file.name} className={s.link} type="button" onClick={() => save(file, file.name)}>{file.name}</button>)}

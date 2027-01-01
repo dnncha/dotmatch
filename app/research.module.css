@@ -1,17 +1,17 @@
 .shell {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 0 clamp(20px, 4vw, 48px);
+  padding: 0 clamp(16px, 4vw, 48px);
 }
 
 .pageHeader {
-  padding: clamp(36px, 5vw, 56px) 0 36px;
+  padding: clamp(24px, 3.8vw, 40px) 0 24px;
 }
 
 .breadcrumb {
   font-size: 0.85rem;
   color: var(--muted);
-  margin-bottom: 18px;
+  margin-bottom: 12px;
 }
 
 .breadcrumb a {
@@ -135,7 +135,7 @@
 
 .section {
   border-top: 1px solid var(--line);
-  padding: clamp(44px, 6vw, 64px) 0;
+  padding: clamp(32px, 4.5vw, 52px) 0;
 }
 
 .section h2 {
@@ -234,6 +234,7 @@
 }
 
 .note {
+  max-width: none !important;
   background: #edf5f1;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -255,20 +256,54 @@
 }
 
 .detail {
-  padding: 18px 0;
+  padding: 14px 0;
+  margin-top: 16px;
   border-top: 1px solid var(--line);
   line-height: 1.65;
 }
 
 .detail summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   cursor: pointer;
   font-weight: 680;
-  min-height: 32px;
+  min-height: 44px;
+  color: var(--green-strong);
+  list-style: none;
+}
+
+.detail summary::-webkit-details-marker {
+  display: none;
+}
+
+.detail summary::before {
+  content: "▸";
+  font-size: 0.82em;
+  transition: transform 0.14s ease;
+}
+
+.detail[open] > summary::before {
+  transform: rotate(90deg);
 }
 
 .detail p {
   margin-top: 12px;
   color: var(--muted);
+}
+
+.limitList {
+  margin: 14px 0 0;
+  padding-left: 20px;
+  max-width: 72ch;
+  color: var(--muted);
+  line-height: 1.68;
+  display: grid;
+  gap: 10px;
+}
+
+.limitList strong {
+  color: var(--ink);
 }
 
 .form label {
@@ -281,15 +316,15 @@
 .input {
   display: block;
   width: 100%;
-  min-height: 220px;
+  min-height: 128px;
   resize: vertical;
-  padding: 14px 16px;
+  padding: 12px 14px;
   border: 1px solid var(--line-strong);
   border-radius: 10px;
   background: var(--surface);
   color: var(--ink);
   font:
-    0.9rem/1.6 var(--font-mono),
+    0.88rem/1.55 var(--font-mono),
     ui-monospace,
     SFMono-Regular,
     Consolas,
@@ -303,12 +338,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px;
-  margin-bottom: 14px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
   border: 1.5px dashed var(--line-strong);
   border-radius: 10px;
   background: var(--surface-subtle);
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .dropzoneActive {

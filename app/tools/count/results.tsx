@@ -99,13 +99,15 @@ function SummaryTable({ report, sample, policy }: { report: LocalReport; sample:
         <table className={s.table}>
           <caption className={s.sr}>{sample.label} counts by rule. The highlighted column is selected for export.</caption>
           <thead><tr><th scope="col">Target</th>{policies.map((p, i) =>
-            <th key={p} scope="col" data-current={policy === i} aria-label={p}><span className={s.fullName}>{p}</span><span className={s.shortName}>{["Exact", "Best", "Radius"][i]}</span></th>)}</tr></thead>
+            <th key={p} scope="col" data-current={policy === i} aria-label={p}><span className={s.fullName}>{p}</span><span className={s.shortName}>{["Exact", "Best", "Radius"][i]}</span></th>)}<th scope="col">Max shift</th></tr></thead>
           <tbody>{visible.slice(start, start + perPage).map(i => {
             const t = report.targets[i];
+            const spread = counts[i * 3 + 1] - Math.min(counts[i * 3], counts[i * 3 + 2]);
             return (
               <tr key={t.id}>
                 <th scope="row">{t.id} {t.gene && <small>{t.gene}</small>}</th>
                 {policies.map((p, j) => <td data-current={j === policy} key={p}>{format(counts[i * 3 + j])}</td>)}
+                <td className={spread > 0 ? s.shiftActive : s.shiftZero}>{format(spread)}</td>
               </tr>
             );
           })}</tbody>
@@ -198,9 +200,9 @@ export function Results({ report, example, library, reads }: { report: LocalRepo
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
               <path d="M12 3v12 M6 10l6 6 6-6 M4 16v5h16v-5" />
             </svg>
-            Download counts
+            Download {policies[policy]} TSV
           </button>
-          <button className={s.secondary} type="button" onClick={() => download(true)}>Save run details</button>
+          <button className={s.secondary} type="button" onClick={() => download(true)}>Save run details (JSON)</button>
         </div>
         <p className={s.exportScope}>TSV · {policies[policy]} · {count === 1 ? "1 sample" : `${count} samples`} · All targets. Run details include SHA-256 checksums.</p>
         {report.ignoredColumns.length > 0 && <p className={s.exportScope}>Unused columns include {report.ignoredColumns.join(", ")}.</p>}

@@ -27,7 +27,7 @@
   border-radius: 7px;
   padding: 9px 13px;
   cursor: pointer;
-  min-height: 42px;
+  min-height: 44px;
   background: #fff;
   border: 1px solid var(--line-strong);
 }
@@ -66,7 +66,7 @@
 .range::after { right: 0; }
 .legend { font-size: .85rem; padding-bottom: 5px; }
 .repeats, .history { border-top: 1px solid var(--line); margin-top: 22px; }
-.repeats summary, .history > summary { cursor: pointer; color: var(--green); padding: 15px 0; }
+.repeats summary, .history > summary { cursor: pointer; color: var(--green); padding: 15px 0; min-height: 44px; }
 .history > p { line-height: 1.6; color: var(--muted); margin: 10px 0 18px; }
 .scroll { overflow: auto; margin: 0 0 14px; }
 .scroll table { width: 100%; border-collapse: collapse; font-size: .88rem; text-align: right; white-space: nowrap; }
@@ -82,9 +82,10 @@
   .measures { grid-template-columns: 1fr; }
   .summary { padding: 14px 15px; font-size: .89rem; }
   .summary strong { font-size: 1.3rem; }
+  .summary span { white-space: normal; }
   .controls label, .controls select { width: 100%; }
   .controls label { gap: 6px; }
-  .controls button { flex: 1; padding-inline: 5px; }
+  .controls button { flex: 1; padding-inline: 8px; }
   .controls div { width: 100%; }
-  .variants b { flex-basis: 100%; }
+  .variants b { flex-basis: 100%; min-width: 0; }
 }
