@@ -92,3 +92,129 @@ test("invalid labels never leak into a matrix", async () => {
   assert.throws(() => sampleNames([new File([], "x.fq"), new File([], "x.fastq.gz")]), /different sample name/);
   await assert.rejects(makeEngine(Uint8Array.from(binary).buffer, hash, [{id: "=SUM(A1)", sequence: "AAAA"}]), /formula/);
 });
+
+const chunkedFile = (bytes, name, cuts) => {
+  const file = new File([bytes], name);
+  file.stream = () => new ReadableStream({
+    start(controller) {
+      let prev = 0;
+      for (const cut of cuts) {
+        if (cut > prev && cut < bytes.length) {
+          controller.enqueue(bytes.subarray(prev, cut));
+          prev = cut;
+        }
+      }
+      if (prev < bytes.length) controller.enqueue(bytes.subarray(prev));
+      controller.close();
+    },
+  });
+  return file;
+};
+
+test("rejects invalid UTF-8 bytes in headers, + lines, sequences and quality lines", async () => {
+  const enc = s => new TextEncoder().encode(s);
+  const concat = (...parts) => {
+    const total = parts.reduce((n, p) => n + p.length, 0);
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    return out;
+  };
+  const cases = [
+    concat(enc("@r0 "), new Uint8Array([0xff]), enc("\nAAAA\n+\nIIII\n")),
+    concat(enc("@"), new Uint8Array([0xc3, 0x28]), enc("r0\nAAAA\n+\nIIII\n")),
+    concat(enc("@r0"), new Uint8Array([0xff]), enc("\nAAAA\n+\nIIII\n")),
+    concat(enc("@r0\nAAAA\n+r0 "), new Uint8Array([0xfe]), enc("\nIIII\n")),
+    concat(enc("@r0\nAAAA\n+"), new Uint8Array([0x80]), enc("\nIIII\n")),
+    concat(enc("@r0\nAA"), new Uint8Array([0xff]), enc("A\n+\nIIII\n")),
+    concat(enc("@r0\nAAAA\n+\nII"), new Uint8Array([0xff]), enc("I\n")),
+    // Invalid UTF-8 on final line without trailing newline
+    concat(enc("@r0\nAAAA\n+\nIII"), new Uint8Array([0xff])),
+  ];
+  for (const bytes of cases) {
+    await assert.rejects(run(new File([bytes], "bad-utf8.fq")), /Could not decode this FASTQ/);
+  }
+  await assert.rejects(run(new File([gzipSync(cases[0])], "bad-utf8.fq.gz")), /gzip/);
+});
+
+test("handles non-ASCII Unicode whitespace in @ headers and + lines", async () => {
+  const data = [
+    "@\u00a0r0\u00a0desc\nAAAA\n+\u00a0r0\u3000comment\nIIII\n",
+    "@\u3000r1 desc\nTTTT\n+\u00a0\nIIII\n",
+    "@r2\u00a0naïve\nAAAC\n+r2\u00a0naïve\nIIII\n",
+  ].join("");
+  const bytes = new TextEncoder().encode(data);
+  // Split right through multi-byte UTF-8 sequences
+  const result = await run(chunkedFile(bytes, "unicode-ws.fq", [2, 7, 15, 23, 35, 50, 70]));
+  assert.equal(result.total, 3);
+  assert.deepEqual(result.outcomes[0], { assigned: 3, ambiguous: 0, unmatched: 0, invalid: 0 });
+  // Non-whitespace non-ASCII immediately after read ID must still be rejected
+  await assert.rejects(run(new File(["@r0é\nAAAA\n+\nIIII\n"], "bad-id.fq")), /header/);
+  await assert.rejects(run(new File(["@r0\nAAAA\n+r0é\nIIII\n"], "bad-plus.fq")), /different read ID/);
+});
+
+test("enforces 1 MiB line limits on single-chunk and cross-chunk carry-over", async () => {
+  const limit = 1048576;
+  const maxHeader = `@r0 ${"a".repeat(limit - 4)}\r\nAAAA\r\n+\r\nIIII\r\n`;
+  const maxBytes = new TextEncoder().encode(maxHeader);
+  // Split right between \r and \n at the 1 MiB boundary
+  const ok = await run(chunkedFile(maxBytes, "max-1mib.fq", [limit + 1]));
+  assert.equal(ok.total, 1);
+  assert.deepEqual(ok.outcomes[0], { assigned: 1, ambiguous: 0, unmatched: 0, invalid: 0 });
+
+  const overLine = `@r0 ${"a".repeat(limit - 3)}\nAAAA\n+\nIIII\n`;
+  await assert.rejects(run(new File([overLine], "over-single.fq")), /exceeds 1 MiB/);
+  const overBytes = new TextEncoder().encode(overLine);
+  await assert.rejects(run(chunkedFile(overBytes, "over-split.fq", [500000, 1000000, 1048577])), /exceeds 1 MiB/);
+
+  const overSeq = `@r0\n${"A".repeat(8192)}\n+\n${"I".repeat(8192)}\n`;
+  await assert.rejects(run(new File([overSeq], "over-seq.fq")), /8,191 bases/);
+});
+
+test("validates bare +, whitespace-only +, repeated IDs, and CRLF split across chunks", async () => {
+  const data = [
+    "@r0 desc\r\nAAAA\r\n+\r\nIIII\r\n",
+    "@r1 desc\r\nAAAC\r\n+   \r\nIIII\r\n",
+    "@r2 desc\r\nTTTT\r\n+r2\r\nIIII\r\n",
+    "@r3 desc\r\nAAAA\r\n+  r3 trailing comment\r\nIIII\r\n",
+  ].join("");
+  const bytes = new TextEncoder().encode(data);
+  // Place chunk cuts right between every \r and \n
+  const cuts = [];
+  for (let i = 0; i < bytes.length - 1; ++i) {
+    if (bytes[i] === 0x0d && bytes[i + 1] === 0x0a) cuts.push(i + 1);
+  }
+  const splitRes = await run(chunkedFile(bytes, "crlf-split.fq", cuts));
+  const lfRes = await run(new File([data.replaceAll("\r\n", "\n")], "lf.fq"));
+  assert.equal(splitRes.total, 4);
+  assert.deepEqual(splitRes.counts, lfRes.counts);
+  assert.deepEqual(splitRes.outcomes, lfRes.outcomes);
+  assert.equal(splitRes.sha256, digest(bytes));
+
+  // Also test \r\n together at the start of a new chunk
+  const cutsBeforeCr = cuts.map(c => c - 1);
+  const splitBeforeCr = await run(chunkedFile(bytes, "crlf-before-cr.fq", cutsBeforeCr));
+  assert.deepEqual(splitBeforeCr.counts, lfRes.counts);
+  assert.deepEqual(splitBeforeCr.outcomes, lfRes.outcomes);
+
+  await assert.rejects(run(new File(["@r0\nAAAA\n+r0extra\nIIII\n"], "mismatch.fq")), /different read ID/);
+});
+
+test("counts offset + width > seqLen reads as invalid without corrupting valid batches", async () => {
+  const reads = [];
+  for (let i = 0; i < 4105; ++i) {
+    if (i % 5 === 0) reads.push("nAA"); // length 3 < offset(1) + width(4) = 5 -> invalid
+    else if (i % 5 === 1) reads.push("naaaa"); // lowercase exact match to x (AAAA)
+    else if (i % 5 === 2) reads.push("nAAAT"); // 1-mismatch ambiguous (x & a)
+    else reads.push("nTTTT"); // exact match to z (TTTT)
+  }
+  const data = reads.map((r, i) => `@r${i}\n${r}\n+\n${"I".repeat(r.length)}\n`).join("");
+  const res = await run(new File([data], "mixed-invalid.fq"), 1);
+  assert.equal(res.total, 4105);
+  assert.deepEqual(res.outcomes[0], { assigned: 2463, ambiguous: 0, unmatched: 821, invalid: 821 });
+  assert.deepEqual(res.outcomes[1], { assigned: 2463, ambiguous: 821, unmatched: 0, invalid: 821 });
+  assert.deepEqual(res.outcomes[2], { assigned: 1642, ambiguous: 1642, unmatched: 0, invalid: 821 });
+  assert.equal(res.counts[0], 821); // x exact
+  assert.equal(res.counts[6], 1642); // z exact
+  assert.equal(res.examples[0].record, 2); // first discordant record is 1-based record 2 ("naaaa" -> exact x, radius ambiguous with a)
+});
