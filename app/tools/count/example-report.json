@@ -1,0 +1,352 @@
+{
+  "targets": [
+    {
+      "id": "tag-1",
+      "sequence": "ACGTACGT",
+      "gene": "Group_1"
+    },
+    {
+      "id": "tag-2",
+      "sequence": "ACGTACGA",
+      "gene": "Group_1"
+    },
+    {
+      "id": "tag-3",
+      "sequence": "GGCAATTT",
+      "gene": "Group_2"
+    },
+    {
+      "id": "tag-4",
+      "sequence": "CTCTCTCT",
+      "gene": "Group_2"
+    },
+    {
+      "id": "tag-5",
+      "sequence": "TAGGCTAG",
+      "gene": "Group_3"
+    },
+    {
+      "id": "tag-6",
+      "sequence": "TTTTCCCC",
+      "gene": "Group_3"
+    },
+    {
+      "id": "tag-7",
+      "sequence": "GATGATGA",
+      "gene": "Group_4"
+    },
+    {
+      "id": "tag-8",
+      "sequence": "ACCCTTTG",
+      "gene": "Group_4"
+    }
+  ],
+  "ignoredColumns": [],
+  "libraryHash": "839d70f2fbe0ee6c9cea8dae4e27e396856c0f43287b0c00470d5883e163a510",
+  "engineHash": "4ce97b0ed87dde10f019b0dcb3f9983611eabf8ee771e9d8b159c2d12b320794",
+  "offset": 0,
+  "samples": [
+    {
+      "label": "sample_A",
+      "sha256": "b02ef90238cfb2e91aae283fcfd4efb39ee0ea4edee173cb5730c674396b5ae0",
+      "bytes": 65256,
+      "total": 1920,
+      "changed": 708,
+      "outcomes": [
+        {
+          "assigned": 1343,
+          "ambiguous": 0,
+          "unmatched": 502,
+          "invalid": 75
+        },
+        {
+          "assigned": 1636,
+          "ambiguous": 33,
+          "unmatched": 176,
+          "invalid": 75
+        },
+        {
+          "assigned": 1254,
+          "ambiguous": 415,
+          "unmatched": 176,
+          "invalid": 75
+        }
+      ],
+      "counts": [
+        258,
+        258,
+        0,
+        124,
+        124,
+        0,
+        311,
+        484,
+        484,
+        205,
+        325,
+        325,
+        132,
+        132,
+        132,
+        119,
+        119,
+        119,
+        90,
+        90,
+        90,
+        104,
+        104,
+        104
+      ],
+      "examples": [
+        {
+          "record": 1,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 2,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 3,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 4,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 5,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 6,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 7,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 8,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 9,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 10,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 11,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 12,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        }
+      ]
+    },
+    {
+      "label": "sample_B",
+      "sha256": "7f7edbed25fcef9226c25048d814ec8f9991384f42d2e6e81c01fd108f904a73",
+      "bytes": 61450,
+      "total": 1800,
+      "changed": 604,
+      "outcomes": [
+        {
+          "assigned": 1347,
+          "ambiguous": 0,
+          "unmatched": 407,
+          "invalid": 46
+        },
+        {
+          "assigned": 1521,
+          "ambiguous": 71,
+          "unmatched": 162,
+          "invalid": 46
+        },
+        {
+          "assigned": 1162,
+          "ambiguous": 430,
+          "unmatched": 162,
+          "invalid": 46
+        }
+      ],
+      "counts": [
+        149,
+        149,
+        0,
+        210,
+        210,
+        0,
+        170,
+        262,
+        262,
+        390,
+        472,
+        472,
+        142,
+        142,
+        142,
+        113,
+        113,
+        113,
+        56,
+        56,
+        56,
+        117,
+        117,
+        117
+      ],
+      "examples": [
+        {
+          "record": 1,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 2,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 3,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 4,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 5,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 6,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 7,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 8,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 9,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 10,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 11,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "record": 12,
+          "calls": [
+            0,
+            0,
+            -2
+          ]
+        }
+      ]
+    }
+  ]
+}

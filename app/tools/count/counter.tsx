@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import build from "../../../public/engine/build.json";
 import { type CountJob, type LocalReport, type Progress, type Reply } from "../../../lib/local-count";
 import { siteAsset } from "../../site-metadata";
-import { exampleFiles } from "./example";
+import { exampleFiles, exampleReport } from "./example";
 import { Results, save } from "./results";
 import s from "./counter.module.css";
 
@@ -46,9 +46,9 @@ function FileControl({ title, files, hint, multiple, onFiles }: {
 }
 
 export function Counter() {
-  const [input, setInput] = useState<Inputs>(empty);
+  const [input, setInput] = useState<Inputs>(() => ({ ...exampleFiles(), offset: "0", example: true }));
   const [progress, setProgress] = useState<Progress | null>(null);
-  const [report, setReport] = useState<LocalReport | null>(null);
+  const [report, setReport] = useState<LocalReport | null>(() => exampleReport());
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [notice, setNotice] = useState("");
@@ -120,7 +120,6 @@ export function Counter() {
   }
 
   useEffect(() => {
-    example(false);
     return () => {
       active.current?.terminate();
       active.current = null;
