@@ -49,6 +49,7 @@ type Native = {
 
 const batchSize = 4096;
 const recordLimit = 8191;
+const lineLimit = 1048576;
 const encoder = new TextEncoder();
 const hash = (bytes: Uint8Array) => bytesToHex(sha256(bytes));
 
@@ -147,42 +148,200 @@ export async function countFile(
     buffer = new Uint8Array(api.memory.buffer, input, width * batchSize);
   }
 
-  let id = "";
-  let sequence = "";
+  const lineDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  let idBuf = new Uint8Array(256);
+  let idLen = 0;
+  let seqLen = 0;
   let phase = 0;
-  function line(text: string) {
-    if (text.endsWith("\r")) text = text.slice(0, -1);
+  function storeIdBytes(buf: Uint8Array, start: number, end: number) {
+    const len = end - start;
+    if (len > idBuf.length) {
+      let cap = idBuf.length;
+      while (cap < len) cap *= 2;
+      idBuf = new Uint8Array(cap);
+    }
+    for (let k = 0; k < len; ++k) idBuf[k] = buf[start + k];
+    idLen = len;
+  }
+  function storeIdString(text: string) {
+    const len = text.length;
+    if (len > idBuf.length) {
+      let cap = idBuf.length;
+      while (cap < len) cap *= 2;
+      idBuf = new Uint8Array(cap);
+    }
+    for (let k = 0; k < len; ++k) idBuf[k] = text.charCodeAt(k);
+    idLen = len;
+  }
+  function checkUtf8(buf: Uint8Array, start: number, end: number) {
+    for (let i = start; i < end; ++i) {
+      if (buf[i] >= 0x80) {
+        lineDecoder.decode(buf.subarray(i, end));
+        return;
+      }
+    }
+  }
+  function parseHeaderUtf8(buf: Uint8Array, start: number, end: number, record: number) {
+    const text = lineDecoder.decode(buf.subarray(start, end));
+    const match = /^@\s*([!-~]+)(?:\s|$)/.exec(text);
+    if (!match) validateLine(record, "Expected an @ header with a read ID.");
+    storeIdString(match[1]);
+  }
+  function validatePlusUtf8(buf: Uint8Array, start: number, end: number, record: number) {
+    const text = lineDecoder.decode(buf.subarray(start, end));
+    const repeated = text.slice(1).trim().split(/\s+/, 1)[0];
+    if (repeated) {
+      if (repeated.length !== idLen) validateLine(record, "The + line repeats a different read ID.");
+      for (let k = 0; k < idLen; ++k) {
+        if (repeated.charCodeAt(k) !== idBuf[k]) validateLine(record, "The + line repeats a different read ID.");
+      }
+    }
+  }
+  function processLine(buf: Uint8Array, start: number, end: number) {
+    if (end > start && buf[end - 1] === 0x0d) end--;
+    const len = end - start;
     const record = total + 1;
-    if (text.length > 1048576) validateLine(record, "A line exceeds 1 MiB.");
+    if (len > lineLimit) validateLine(record, "A line exceeds 1 MiB.");
     if (phase === 0) {
-      const match = /^@\s*([!-~]+)(?:\s|$)/.exec(text);
-      if (!match) validateLine(record, "Expected an @ header with a read ID.");
-      id = match[1];
-    } else if (phase === 1) {
-      if (!/^[!-~]+$/.test(text)) validateLine(record, "Expected a non-empty sequence without spaces.");
-      if (text.length > recordLimit) validateLine(record, "The sequence exceeds 8,191 bases.");
-      sequence = text;
-    } else if (phase === 2) {
-      if (!text.startsWith("+")) validateLine(record, "Expected a + separator on line three.");
-      const repeated = text.slice(1).trim().split(/\s+/, 1)[0];
-      if (repeated && repeated !== id) validateLine(record, "The + line repeats a different read ID.");
-    } else {
-      if (text.length !== sequence.length) validateLine(record, "The sequence and quality lengths differ.");
-      if (!/^[!-~]+$/.test(text)) validateLine(record, "Quality characters must be printable ASCII from ! through ~.");
-      total++;
-      if (offset + width > sequence.length) {
-        for (const status of outcomes) status.invalid++;
+      if (len === 0 || buf[start] !== 0x40) {
+        checkUtf8(buf, start, end);
+        validateLine(record, "Expected an @ header with a read ID.");
+      }
+      let i = start + 1;
+      let fallback = false;
+      while (i < end) {
+        const b = buf[i];
+        if (b === 0x20 || (b >= 0x09 && b <= 0x0d)) {
+          i++;
+        } else if (b >= 0x80) {
+          fallback = true;
+          break;
+        } else {
+          break;
+        }
+      }
+      if (fallback) {
+        parseHeaderUtf8(buf, start, end, record);
       } else {
+        const idStart = i;
+        while (i < end) {
+          const b = buf[i];
+          if (b >= 0x21 && b <= 0x7e) i++;
+          else break;
+        }
+        const idEnd = i;
+        if (idEnd === idStart) {
+          checkUtf8(buf, start, end);
+          validateLine(record, "Expected an @ header with a read ID.");
+        }
+        if (i < end) {
+          const b = buf[i];
+          if (b >= 0x80) {
+            parseHeaderUtf8(buf, start, end, record);
+            phase = 1;
+            return;
+          }
+          if (!(b === 0x20 || (b >= 0x09 && b <= 0x0d))) {
+            checkUtf8(buf, start, end);
+            validateLine(record, "Expected an @ header with a read ID.");
+          }
+          i++;
+          let hi = 0;
+          for (let j = i; j < end; ++j) hi |= buf[j];
+          if (hi >= 0x80) checkUtf8(buf, i, end);
+        }
+        storeIdBytes(buf, idStart, idEnd);
+      }
+      phase = 1;
+    } else if (phase === 1) {
+      if (len === 0) validateLine(record, "Expected a non-empty sequence without spaces.");
+      for (let i = start; i < end; ++i) {
+        const b = buf[i];
+        if (((b - 0x21) >>> 0) > 0x5d) {
+          if (b >= 0x80) lineDecoder.decode(buf.subarray(i, end));
+          else checkUtf8(buf, i + 1, end);
+          validateLine(record, "Expected a non-empty sequence without spaces.");
+        }
+      }
+      if (len > recordLimit) validateLine(record, "The sequence exceeds 8,191 bases.");
+      seqLen = len;
+      if (offset + width <= len) {
         const pos = remaining * width;
+        const seqOffset = start + offset;
         for (let k = 0; k < width; ++k) {
-          const code = sequence.charCodeAt(offset + k);
+          const code = buf[seqOffset + k];
           buffer[pos + k] = code >= 97 && code <= 122 ? code - 32 : code;
         }
+      }
+      phase = 2;
+    } else if (phase === 2) {
+      if (len === 1 && buf[start] === 0x2b) {
+        phase = 3;
+        return;
+      }
+      if (len === 0 || buf[start] !== 0x2b) {
+        checkUtf8(buf, start, end);
+        validateLine(record, "Expected a + separator on line three.");
+      }
+      let i = start + 1;
+      let fallback = false;
+      while (i < end) {
+        const b = buf[i];
+        if (b === 0x20 || (b >= 0x09 && b <= 0x0d)) {
+          i++;
+        } else if (b >= 0x80) {
+          fallback = true;
+          break;
+        } else {
+          break;
+        }
+      }
+      if (fallback) {
+        validatePlusUtf8(buf, start, end, record);
+      } else if (i < end) {
+        const repStart = i;
+        while (i < end) {
+          const b = buf[i];
+          if (b === 0x20 || (b >= 0x09 && b <= 0x0d)) break;
+          if (b >= 0x80) {
+            validatePlusUtf8(buf, start, end, record);
+            phase = 3;
+            return;
+          }
+          i++;
+        }
+        const repEnd = i;
+        let hi = 0;
+        for (let j = i; j < end; ++j) hi |= buf[j];
+        if (hi >= 0x80) checkUtf8(buf, i, end);
+        if (repEnd - repStart !== idLen) validateLine(record, "The + line repeats a different read ID.");
+        for (let k = 0; k < idLen; ++k) {
+          if (buf[repStart + k] !== idBuf[k]) validateLine(record, "The + line repeats a different read ID.");
+        }
+      }
+      phase = 3;
+    } else {
+      if (len !== seqLen) {
+        checkUtf8(buf, start, end);
+        validateLine(record, "The sequence and quality lengths differ.");
+      }
+      for (let i = start; i < end; ++i) {
+        const b = buf[i];
+        if (((b - 0x21) >>> 0) > 0x5d) {
+          if (b >= 0x80) lineDecoder.decode(buf.subarray(i, end));
+          else checkUtf8(buf, i + 1, end);
+          validateLine(record, "Quality characters must be printable ASCII from ! through ~.");
+        }
+      }
+      total++;
+      if (offset + width > seqLen) {
+        for (const status of outcomes) status.invalid++;
+      } else {
         ordinals[remaining++] = record;
         if (remaining === batchSize) flush();
       }
+      phase = 0;
     }
-    phase = (phase + 1) % 4;
   }
 
   const fingerprint = sha256.create();
@@ -201,26 +360,146 @@ export async function countFile(
     throw new Error("This browser cannot decompress gzip. Choose an uncompressed FASTQ or use a current browser.");
   const source = gzip ? raw.pipeThrough(new DecompressionStream("gzip")) : raw;
   const reader = source.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  let pending = "";
+  let carry = new Uint8Array(1024);
+  let carryLen = 0;
+  function appendCarry(chunk: Uint8Array, start: number, end: number) {
+    const addLen = end - start;
+    if (addLen === 0) return;
+    const nextLen = carryLen + addLen;
+    if (nextLen > lineLimit + 1 || (nextLen === lineLimit + 1 && chunk[end - 1] !== 0x0d)) {
+      validateLine(total + 1, "A line exceeds 1 MiB.");
+    }
+    if (nextLen > carry.length) {
+      let cap = carry.length;
+      while (cap < nextLen) cap = Math.min(lineLimit + 1, cap * 2);
+      const next = new Uint8Array(cap);
+      next.set(carry.subarray(0, carryLen));
+      carry = next;
+    }
+    carry.set(chunk.subarray(start, end), carryLen);
+    carryLen = nextLen;
+  }
   let last = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      const chunk = pending + decoder.decode(value, { stream: !done });
-      let start = 0;
-      for (let end = chunk.indexOf("\n"); end !== -1; end = chunk.indexOf("\n", start)) {
-        line(chunk.slice(start, end));
-        start = end + 1;
+      if (value && value.length > 0) {
+        const n = value.length;
+        let start = 0;
+        if (carryLen > 0) {
+          const nl = value.indexOf(0x0a);
+          if (nl === -1) {
+            appendCarry(value, 0, n);
+            start = n;
+          } else {
+            if (nl > 0) appendCarry(value, 0, nl);
+            processLine(carry, 0, carryLen);
+            carryLen = 0;
+            start = nl + 1;
+          }
+        }
+        while (start < n) {
+          if (phase === 0) {
+            let i = start;
+            if (value[i] === 0x40) {
+              i++;
+              const idStart = i;
+              while (i < n && value[i] >= 0x21 && value[i] <= 0x7e) i++;
+              const curIdLen = i - idStart;
+              if (curIdLen > 0 && i < n) {
+                let headerOk = false;
+                const sep = value[i];
+                if (sep === 0x0a) {
+                  headerOk = i - start <= lineLimit;
+                  i++;
+                } else if (sep === 0x20) {
+                  i++;
+                  let hi = 0;
+                  while (i < n) {
+                    const b = value[i];
+                    if (b === 0x0a) break;
+                    hi |= b;
+                    i++;
+                  }
+                  if (i < n && hi < 0x80 && i - start <= lineLimit) {
+                    headerOk = true;
+                    i++;
+                  }
+                }
+                if (headerOk) {
+                  const seqStart = i;
+                  while (i < n && value[i] >= 0x21 && value[i] <= 0x7e) i++;
+                  const curSeqLen = i - seqStart;
+                  if (curSeqLen > 0 && curSeqLen <= recordLimit && i < n && value[i] === 0x0a) {
+                    i++;
+                    let plusOk = false;
+                    if (i + 1 < n && value[i] === 0x2b && value[i + 1] === 0x0a) {
+                      i += 2;
+                      plusOk = true;
+                    } else if (i + 1 + curIdLen < n && value[i] === 0x2b && value[i + 1 + curIdLen] === 0x0a) {
+                      let same = true;
+                      for (let k = 0; k < curIdLen; ++k) {
+                        if (value[i + 1 + k] !== value[idStart + k]) {
+                          same = false;
+                          break;
+                        }
+                      }
+                      if (same) {
+                        i += 2 + curIdLen;
+                        plusOk = true;
+                      }
+                    }
+                    if (plusOk) {
+                      const qEnd = i + curSeqLen;
+                      if (qEnd < n && value[qEnd] === 0x0a) {
+                        let qualOk = true;
+                        for (let j = i; j < qEnd; ++j) {
+                          const b = value[j];
+                          if (b < 0x21 || b > 0x7e) {
+                            qualOk = false;
+                            break;
+                          }
+                        }
+                        if (qualOk) {
+                          total++;
+                          if (offset + width > curSeqLen) {
+                            for (const status of outcomes) status.invalid++;
+                          } else {
+                            const pos = remaining * width;
+                            const seqOff = seqStart + offset;
+                            for (let k = 0; k < width; ++k) {
+                              const code = value[seqOff + k];
+                              buffer[pos + k] = code >= 97 && code <= 122 ? code - 32 : code;
+                            }
+                            ordinals[remaining++] = total;
+                            if (remaining === batchSize) flush();
+                          }
+                          start = qEnd + 1;
+                          continue;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          const nl = value.indexOf(0x0a, start);
+          if (nl === -1) {
+            appendCarry(value, start, n);
+            break;
+          }
+          processLine(value, start, nl);
+          start = nl + 1;
+        }
       }
-      pending = chunk.slice(start);
-      if (pending.length > 1048576) validateLine(total + 1, "A line exceeds 1 MiB.");
       if (performance.now() - last >= 100) {
         tick(bytes, total);
         last = performance.now();
       }
       if (done) break;
     }
+    if (carryLen > 0) processLine(carry, 0, carryLen);
   } catch (error) {
     await reader.cancel().catch(() => undefined);
     if (error instanceof Error && error.message.startsWith("Record ")) throw error;
@@ -231,7 +510,6 @@ export async function countFile(
   } finally {
     reader.releaseLock();
   }
-  if (pending) line(pending);
   if (phase !== 0) validateLine(total + 1, "The last FASTQ record is incomplete.");
   if (!total) throw new Error("No records found. Choose a non-empty FASTQ file.");
   flush();
