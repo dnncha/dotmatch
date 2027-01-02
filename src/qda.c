@@ -10188,6 +10188,8 @@ typedef struct bcl_sample {
     char *name;
     char *index1;
     char *index2;
+    size_t index1_len;
+    size_t index2_len;
     int lane;
     size_t output_index;
     int is_alias;
@@ -10215,6 +10217,8 @@ typedef struct bcl_run_info {
 
 typedef struct bcl_unknown_barcode {
     char *index;
+    size_t index_len;
+    uint64_t hash;
     unsigned long long count;
 } bcl_unknown_barcode;
 
@@ -10222,6 +10226,8 @@ typedef struct bcl_unknown_table {
     bcl_unknown_barcode *items;
     size_t count;
     size_t cap;
+    size_t *slots;
+    size_t slot_cap;
 } bcl_unknown_table;
 
 typedef struct text_buffer {
@@ -10230,38 +10236,139 @@ typedef struct text_buffer {
     size_t cap;
 } text_buffer;
 
+static uint64_t bcl_hash_mix64(uint64_t h) {
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53ULL;
+    h ^= h >> 33;
+    return h;
+}
+
+static uint64_t bcl_hash_bytes(const char *s, size_t len) {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < len; ++i) {
+        h ^= (unsigned char)s[i];
+        h *= 1099511628211ULL;
+    }
+    h ^= (uint64_t)len;
+    return bcl_hash_mix64(h);
+}
+
+static uint64_t bcl_hash_pair(const char *a, size_t a_len, const char *b, size_t b_len) {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < a_len; ++i) {
+        h ^= (unsigned char)a[i];
+        h *= 1099511628211ULL;
+    }
+    h ^= 0xffULL;
+    h *= 1099511628211ULL;
+    for (size_t i = 0; i < b_len; ++i) {
+        h ^= (unsigned char)b[i];
+        h *= 1099511628211ULL;
+    }
+    h ^= ((uint64_t)a_len << 32) ^ (uint64_t)b_len;
+    return bcl_hash_mix64(h);
+}
+
+static uint64_t bcl_hash_masked(const char *s, size_t len, int mask_pos) {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = ((int)i == mask_pos) ? (unsigned char)'*' : (unsigned char)s[i];
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+    h ^= ((uint64_t)(uint32_t)(mask_pos + 1) << 32) ^ (uint64_t)len;
+    return bcl_hash_mix64(h);
+}
+
+static int bcl_masked_eq(const char *a, size_t a_len, const char *b, size_t b_len, int mask_pos) {
+    if (a_len != b_len) return 0;
+    if (mask_pos < 0 || (size_t)mask_pos >= a_len) {
+        return a_len == 0 || memcmp(a, b, a_len) == 0;
+    }
+    size_t p = (size_t)mask_pos;
+    if (p > 0 && memcmp(a, b, p) != 0) return 0;
+    if (p + 1 < a_len && memcmp(a + p + 1, b + p + 1, a_len - p - 1) != 0) return 0;
+    return 1;
+}
+
 static void free_bcl_unknowns(bcl_unknown_table *table) {
     for (size_t i = 0; i < table->count; ++i) free(table->items[i].index);
     free(table->items);
+    free(table->slots);
     table->items = NULL;
     table->count = 0;
     table->cap = 0;
+    table->slots = NULL;
+    table->slot_cap = 0;
 }
 
-static int add_bcl_unknown_count(bcl_unknown_table *table, const char *index, unsigned long long count) {
-    if (count == 0) return 0;
+static int rehash_bcl_unknowns(bcl_unknown_table *table, size_t min_cap) {
+    size_t next_cap = next_pow2_local(min_cap < 128 ? 128 : min_cap);
+    if (next_cap == 0 || (next_cap & (next_cap - 1)) != 0) return -1;
+    size_t *next_slots = (size_t *)calloc(next_cap, sizeof(size_t));
+    if (next_slots == NULL) return -1;
+    size_t mask = next_cap - 1;
     for (size_t i = 0; i < table->count; ++i) {
-        if (strcmp(table->items[i].index, index) == 0) {
-            table->items[i].count += count;
-            return 0;
+        size_t pos = (size_t)table->items[i].hash & mask;
+        while (next_slots[pos] != 0) pos = (pos + 1) & mask;
+        next_slots[pos] = i + 1;
+    }
+    free(table->slots);
+    table->slots = next_slots;
+    table->slot_cap = next_cap;
+    return 0;
+}
+
+static int add_bcl_unknown_count_hashed(bcl_unknown_table *table, const char *index, size_t index_len,
+                                        uint64_t hash, unsigned long long count) {
+    if (count == 0) return 0;
+    if (table->slot_cap > 0) {
+        size_t mask = table->slot_cap - 1;
+        size_t pos = (size_t)hash & mask;
+        for (;;) {
+            size_t slot = table->slots[pos];
+            if (slot == 0) break;
+            bcl_unknown_barcode *entry = &table->items[slot - 1];
+            if (entry->hash == hash && entry->index_len == index_len &&
+                (index_len == 0 || memcmp(entry->index, index, index_len) == 0)) {
+                entry->count += count;
+                return 0;
+            }
+            pos = (pos + 1) & mask;
         }
     }
     if (table->count == table->cap) {
         size_t next_cap = table->cap == 0 ? 64 : table->cap * 2;
+        if (next_cap < table->cap) return -1;
         bcl_unknown_barcode *next = (bcl_unknown_barcode *)realloc_array(table->items, next_cap, sizeof(bcl_unknown_barcode));
         if (next == NULL) return -1;
         table->items = next;
         table->cap = next_cap;
     }
-    table->items[table->count].index = xstrndup(index, strlen(index));
-    if (table->items[table->count].index == NULL) return -1;
-    table->items[table->count].count = count;
+    if (table->slot_cap == 0 || table->count + 1 > table->slot_cap / 2) {
+        size_t need = table->slot_cap == 0 ? 128 : table->slot_cap * 2;
+        if (need < table->slot_cap) return -1;
+        if (rehash_bcl_unknowns(table, need) != 0) return -1;
+    }
+    char *copy = xstrndup(index, index_len);
+    if (copy == NULL) return -1;
+    size_t idx = table->count;
+    table->items[idx].index = copy;
+    table->items[idx].index_len = index_len;
+    table->items[idx].hash = hash;
+    table->items[idx].count = count;
     ++table->count;
+    size_t mask = table->slot_cap - 1;
+    size_t pos = (size_t)hash & mask;
+    while (table->slots[pos] != 0) pos = (pos + 1) & mask;
+    table->slots[pos] = idx + 1;
     return 0;
 }
 
-static int add_bcl_unknown(bcl_unknown_table *table, const char *index) {
-    return add_bcl_unknown_count(table, index, 1);
+static int add_bcl_unknown_len(bcl_unknown_table *table, const char *index, size_t index_len) {
+    return add_bcl_unknown_count_hashed(table, index, index_len, bcl_hash_bytes(index, index_len), 1);
 }
 
 static int cmp_bcl_unknown_desc(const void *a, const void *b) {
@@ -10274,7 +10381,8 @@ static int cmp_bcl_unknown_desc(const void *a, const void *b) {
 
 static int merge_bcl_unknowns(bcl_unknown_table *dst, const bcl_unknown_table *src) {
     for (size_t i = 0; i < src->count; ++i) {
-        if (add_bcl_unknown_count(dst, src->items[i].index, src->items[i].count) != 0) return -1;
+        const bcl_unknown_barcode *item = &src->items[i];
+        if (add_bcl_unknown_count_hashed(dst, item->index, item->index_len, item->hash, item->count) != 0) return -1;
     }
     return 0;
 }
@@ -10290,7 +10398,7 @@ static int text_buffer_reserve(text_buffer *buf, size_t extra) {
     if (extra > SIZE_MAX - buf->len) return -1;
     size_t need = buf->len + extra;
     if (need <= buf->cap) return 0;
-    size_t next = buf->cap == 0 ? 65536 : buf->cap;
+    size_t next = buf->cap == 0 ? 4096 : buf->cap;
     while (next < need) {
         if (next > SIZE_MAX / 2) {
             next = need;
@@ -10358,10 +10466,15 @@ static int push_bcl_sample(bcl_sample_table *table, const char *id, const char *
     }
     bcl_sample *s = &table->items[table->count];
     memset(s, 0, sizeof(*s));
+    size_t index1_len = strlen(index1);
+    const char *idx2_src = index2 != NULL ? index2 : "";
+    size_t index2_len = strlen(idx2_src);
     s->id = xstrndup(id, strlen(id));
     s->name = xstrndup(name != NULL && name[0] != '\0' ? name : id, strlen(name != NULL && name[0] != '\0' ? name : id));
-    s->index1 = xstrndup(index1, strlen(index1));
-    s->index2 = xstrndup(index2 != NULL ? index2 : "", strlen(index2 != NULL ? index2 : ""));
+    s->index1 = xstrndup(index1, index1_len);
+    s->index2 = xstrndup(idx2_src, index2_len);
+    s->index1_len = index1_len;
+    s->index2_len = index2_len;
     s->lane = lane;
     s->output_index = output_index;
     s->is_alias = is_alias;
@@ -10539,41 +10652,379 @@ static int read_bcl_sample_sheet(const char *path, bcl_sample_table *samples) {
     return line_rc < 0 || samples->count == 0 ? -1 : 0;
 }
 
-static int hamming_distance_limit(const char *a, const char *b, int limit) {
-    size_t na = strlen(a);
-    size_t nb = strlen(b);
-    if (na != nb) return limit + 1;
+static int hamming_distance_limit_len(const char *a, const char *b, size_t len, int limit) {
     int d = 0;
-    for (size_t i = 0; i < na; ++i) {
+    for (size_t i = 0; i < len; ++i) {
         if (a[i] != b[i] && ++d > limit) return d;
     }
     return d;
 }
 
-static int assign_bcl_sample(const bcl_sample_table *samples, int lane, const char *index1, const char *index2,
-                             int k1, int k2, int *match_count_out) {
+typedef struct bcl_exact_entry {
+    uint64_t hash;
+    uint32_t sample_index_plus1;
+    size_t output_index;
+    int match_count;
+} bcl_exact_entry;
+
+typedef struct bcl_mask_bucket {
+    uint64_t hash;
+    uint32_t sample_rep_plus1;
+    uint32_t offset;
+    uint32_t count;
+    int32_t mask_pos;
+} bcl_mask_bucket;
+
+typedef struct bcl_mask_table {
+    bcl_mask_bucket *buckets;
+    size_t slot_cap;
+    uint32_t *postings;
+    size_t posting_count;
+} bcl_mask_table;
+
+typedef struct bcl_sample_index {
+    const bcl_sample_table *samples;
+    int lane;
+    int has_index2;
+    bcl_exact_entry *exact_slots;
+    size_t exact_cap;
+    bcl_mask_table i1_table;
+    bcl_mask_table i2_table;
+} bcl_sample_index;
+
+static void free_bcl_mask_table(bcl_mask_table *table) {
+    free(table->buckets);
+    free(table->postings);
+    table->buckets = NULL;
+    table->slot_cap = 0;
+    table->postings = NULL;
+    table->posting_count = 0;
+}
+
+static void free_bcl_sample_index(bcl_sample_index *idx) {
+    free(idx->exact_slots);
+    free_bcl_mask_table(&idx->i1_table);
+    free_bcl_mask_table(&idx->i2_table);
+    memset(idx, 0, sizeof(*idx));
+}
+
+static int build_bcl_mask_table(bcl_mask_table *table, const bcl_sample_table *samples,
+                                int lane, int use_index2, int allow_wildcard) {
+    memset(table, 0, sizeof(*table));
+    size_t total_entries = 0;
+    for (size_t i = 0; i < samples->count; ++i) {
+        const bcl_sample *s = &samples->items[i];
+        if (s->lane != 0 && s->lane != lane) continue;
+        size_t len = use_index2 ? s->index2_len : s->index1_len;
+        if (len > (size_t)INT32_MAX) return -1;
+        size_t add = 1 + (allow_wildcard ? len : 0);
+        if (add > SIZE_MAX - total_entries) return -1;
+        total_entries += add;
+    }
+    if (total_entries == 0) return 0;
+    if (total_entries > (SIZE_MAX - 16) / 2) return -1;
+    size_t slot_cap = next_pow2_local(total_entries * 2 + 16);
+    if (slot_cap == 0 || (slot_cap & (slot_cap - 1)) != 0) return -1;
+
+    table->buckets = (bcl_mask_bucket *)calloc(slot_cap, sizeof(bcl_mask_bucket));
+    if (table->buckets == NULL) return -1;
+    table->slot_cap = slot_cap;
+    size_t mask = slot_cap - 1;
+
+    for (size_t i = 0; i < samples->count; ++i) {
+        const bcl_sample *s = &samples->items[i];
+        if (s->lane != 0 && s->lane != lane) continue;
+        const char *seq = use_index2 ? s->index2 : s->index1;
+        size_t len = use_index2 ? s->index2_len : s->index1_len;
+        int max_pos = allow_wildcard ? (int)len : 0;
+        for (int p = -1; p < max_pos; ++p) {
+            uint64_t h = bcl_hash_masked(seq, len, p);
+            size_t pos = (size_t)h & mask;
+            for (;;) {
+                bcl_mask_bucket *b = &table->buckets[pos];
+                if (b->sample_rep_plus1 == 0) {
+                    b->hash = h;
+                    b->sample_rep_plus1 = (uint32_t)(i + 1);
+                    b->mask_pos = (int32_t)p;
+                    b->count = 1;
+                    break;
+                }
+                if (b->hash == h && b->mask_pos == (int32_t)p) {
+                    const bcl_sample *rep = &samples->items[b->sample_rep_plus1 - 1];
+                    const char *rep_seq = use_index2 ? rep->index2 : rep->index1;
+                    size_t rep_len = use_index2 ? rep->index2_len : rep->index1_len;
+                    if (bcl_masked_eq(rep_seq, rep_len, seq, len, p)) {
+                        ++b->count;
+                        break;
+                    }
+                }
+                pos = (pos + 1) & mask;
+            }
+        }
+    }
+
+    size_t cursor = 0;
+    for (size_t pos = 0; pos < slot_cap; ++pos) {
+        bcl_mask_bucket *b = &table->buckets[pos];
+        if (b->sample_rep_plus1 == 0) continue;
+        if (cursor > (size_t)UINT32_MAX) {
+            free_bcl_mask_table(table);
+            return -1;
+        }
+        b->offset = (uint32_t)cursor;
+        cursor += b->count;
+        b->count = 0;
+    }
+
+    table->postings = (uint32_t *)malloc_array(alloc_count_or_one(cursor), sizeof(uint32_t));
+    if (table->postings == NULL) {
+        free_bcl_mask_table(table);
+        return -1;
+    }
+    table->posting_count = cursor;
+
+    for (size_t i = 0; i < samples->count; ++i) {
+        const bcl_sample *s = &samples->items[i];
+        if (s->lane != 0 && s->lane != lane) continue;
+        const char *seq = use_index2 ? s->index2 : s->index1;
+        size_t len = use_index2 ? s->index2_len : s->index1_len;
+        int max_pos = allow_wildcard ? (int)len : 0;
+        for (int p = -1; p < max_pos; ++p) {
+            uint64_t h = bcl_hash_masked(seq, len, p);
+            size_t pos = (size_t)h & mask;
+            for (;;) {
+                bcl_mask_bucket *b = &table->buckets[pos];
+                if (b->hash == h && b->mask_pos == (int32_t)p) {
+                    const bcl_sample *rep = &samples->items[b->sample_rep_plus1 - 1];
+                    const char *rep_seq = use_index2 ? rep->index2 : rep->index1;
+                    size_t rep_len = use_index2 ? rep->index2_len : rep->index1_len;
+                    if (bcl_masked_eq(rep_seq, rep_len, seq, len, p)) {
+                        table->postings[b->offset + b->count] = (uint32_t)i;
+                        ++b->count;
+                        break;
+                    }
+                }
+                pos = (pos + 1) & mask;
+            }
+        }
+    }
+    return 0;
+}
+
+static int build_bcl_sample_index(bcl_sample_index *idx, const bcl_sample_table *samples,
+                                  int lane, int k1, int k2) {
+    memset(idx, 0, sizeof(*idx));
+    idx->samples = samples;
+    idx->lane = lane;
+
+    size_t active_count = 0;
+    for (size_t i = 0; i < samples->count; ++i) {
+        const bcl_sample *s = &samples->items[i];
+        if (s->lane != 0 && s->lane != lane) continue;
+        ++active_count;
+        if (s->index2_len > 0) idx->has_index2 = 1;
+    }
+    if (active_count == 0) return 0;
+    if (active_count > (SIZE_MAX - 16) / 2) return -1;
+
+    size_t exact_cap = next_pow2_local(active_count * 2 + 16);
+    if (exact_cap == 0 || (exact_cap & (exact_cap - 1)) != 0) return -1;
+    idx->exact_slots = (bcl_exact_entry *)calloc(exact_cap, sizeof(bcl_exact_entry));
+    if (idx->exact_slots == NULL) return -1;
+    idx->exact_cap = exact_cap;
+    size_t exact_mask = exact_cap - 1;
+
+    for (size_t i = 0; i < samples->count; ++i) {
+        const bcl_sample *s = &samples->items[i];
+        if (s->lane != 0 && s->lane != lane) continue;
+        uint64_t h = bcl_hash_pair(s->index1, s->index1_len, s->index2, s->index2_len);
+        size_t pos = (size_t)h & exact_mask;
+        for (;;) {
+            bcl_exact_entry *e = &idx->exact_slots[pos];
+            if (e->sample_index_plus1 == 0) {
+                e->hash = h;
+                e->sample_index_plus1 = (uint32_t)(i + 1);
+                e->output_index = s->output_index;
+                e->match_count = 1;
+                break;
+            }
+            if (e->hash == h) {
+                const bcl_sample *rep = &samples->items[e->sample_index_plus1 - 1];
+                if (rep->index1_len == s->index1_len && rep->index2_len == s->index2_len &&
+                    (rep->index1_len == 0 || memcmp(rep->index1, s->index1, rep->index1_len) == 0) &&
+                    (rep->index2_len == 0 || memcmp(rep->index2, s->index2, rep->index2_len) == 0)) {
+                    if (s->output_index != e->output_index) ++e->match_count;
+                    break;
+                }
+            }
+            pos = (pos + 1) & exact_mask;
+        }
+    }
+
+    if (k1 > 0 || k2 > 0) {
+        if (build_bcl_mask_table(&idx->i1_table, samples, lane, 0, k1 > 0) != 0) {
+            free_bcl_sample_index(idx);
+            return -1;
+        }
+        if (idx->has_index2 && build_bcl_mask_table(&idx->i2_table, samples, lane, 1, k2 > 0) != 0) {
+            free_bcl_sample_index(idx);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static const bcl_mask_bucket *bcl_mask_table_find(const bcl_mask_table *table,
+                                                  const bcl_sample_table *samples,
+                                                  int use_index2,
+                                                  const char *seq, size_t len, int mask_pos) {
+    if (table->slot_cap == 0) return NULL;
+    uint64_t h = bcl_hash_masked(seq, len, mask_pos);
+    size_t mask = table->slot_cap - 1;
+    size_t pos = (size_t)h & mask;
+    for (;;) {
+        const bcl_mask_bucket *b = &table->buckets[pos];
+        if (b->sample_rep_plus1 == 0) return NULL;
+        if (b->hash == h && b->mask_pos == (int32_t)mask_pos) {
+            const bcl_sample *rep = &samples->items[b->sample_rep_plus1 - 1];
+            const char *rep_seq = use_index2 ? rep->index2 : rep->index1;
+            size_t rep_len = use_index2 ? rep->index2_len : rep->index1_len;
+            if (bcl_masked_eq(rep_seq, rep_len, seq, len, mask_pos)) return b;
+        }
+        pos = (pos + 1) & mask;
+    }
+}
+
+static size_t bcl_mask_table_probe_all(const bcl_mask_table *table,
+                                       const bcl_sample_table *samples,
+                                       int use_index2,
+                                       const char *seq, size_t len, int k,
+                                       const bcl_mask_bucket **hits_out,
+                                       size_t *total_postings_out) {
+    size_t hit_count = 0;
+    size_t total_postings = 0;
+    if (k == 0 || len == 0) {
+        const bcl_mask_bucket *b = bcl_mask_table_find(table, samples, use_index2, seq, len, -1);
+        if (b != NULL) {
+            hits_out[hit_count++] = b;
+            total_postings += b->count;
+        }
+    } else {
+        for (size_t p = 0; p < len; ++p) {
+            const bcl_mask_bucket *b = bcl_mask_table_find(table, samples, use_index2, seq, len, (int)p);
+            if (b != NULL) {
+                hits_out[hit_count++] = b;
+                total_postings += b->count;
+            }
+        }
+    }
+    *total_postings_out = total_postings;
+    return hit_count;
+}
+
+static int assign_bcl_sample(const bcl_sample_index *sample_index,
+                             const char *index1, size_t index1_len,
+                             const char *index2, size_t index2_len,
+                             int k1, int k2,
+                             uint32_t *seen_stamp, uint32_t *stamp_io,
+                             int *match_count_out) {
+    const bcl_sample_table *samples = sample_index->samples;
+    if (sample_index->exact_cap == 0) {
+        *match_count_out = 0;
+        return -1;
+    }
+
+    uint64_t exact_h = bcl_hash_pair(index1, index1_len, index2, index2_len);
+    size_t exact_mask = sample_index->exact_cap - 1;
+    size_t pos = (size_t)exact_h & exact_mask;
+    for (;;) {
+        const bcl_exact_entry *e = &sample_index->exact_slots[pos];
+        if (e->sample_index_plus1 == 0) break;
+        if (e->hash == exact_h) {
+            const bcl_sample *rep = &samples->items[e->sample_index_plus1 - 1];
+            if (rep->index1_len == index1_len && rep->index2_len == index2_len &&
+                (index1_len == 0 || memcmp(rep->index1, index1, index1_len) == 0) &&
+                (index2_len == 0 || memcmp(rep->index2, index2, index2_len) == 0)) {
+                *match_count_out = e->match_count;
+                return e->match_count == 1 ? (int)(e->sample_index_plus1 - 1) : -1;
+            }
+        }
+        pos = (pos + 1) & exact_mask;
+    }
+
+    if ((k1 == 0 && (index2_len == 0 || k2 == 0)) || (index1_len == 0 && index2_len == 0)) {
+        *match_count_out = 0;
+        return -1;
+    }
+    if (index2_len > 0 && !sample_index->has_index2) {
+        *match_count_out = 0;
+        return -1;
+    }
+
+    const bcl_mask_bucket *hits1[MAX_BCL_READ_CYCLES + 1];
+    size_t c1 = 0;
+    size_t n1 = bcl_mask_table_probe_all(&sample_index->i1_table, samples, 0,
+                                         index1, index1_len, k1, hits1, &c1);
+    if (c1 == 0) {
+        *match_count_out = 0;
+        return -1;
+    }
+
+    const bcl_mask_bucket *hits2[MAX_BCL_READ_CYCLES + 1];
+    const bcl_mask_bucket *const *chosen_hits = hits1;
+    size_t chosen_n = n1;
+    const uint32_t *chosen_postings = sample_index->i1_table.postings;
+    if (index2_len > 0) {
+        size_t c2 = 0;
+        size_t n2 = bcl_mask_table_probe_all(&sample_index->i2_table, samples, 1,
+                                             index2, index2_len, k2, hits2, &c2);
+        if (c2 == 0) {
+            *match_count_out = 0;
+            return -1;
+        }
+        if (c2 < c1) {
+            chosen_hits = hits2;
+            chosen_n = n2;
+            chosen_postings = sample_index->i2_table.postings;
+        }
+    }
+
+    uint32_t stamp = ++(*stamp_io);
+    if (stamp == 0) {
+        memset(seen_stamp, 0, samples->count * sizeof(uint32_t));
+        stamp = 1;
+        *stamp_io = 1;
+    }
+
     int best = -1;
     int best_d = 1000000;
     size_t best_output = (size_t)-1;
     int matches = 0;
-    for (size_t i = 0; i < samples->count; ++i) {
-        const bcl_sample *s = &samples->items[i];
-        if (s->lane != 0 && s->lane != lane) continue;
-        int d1 = hamming_distance_limit(index1, s->index1, k1);
-        if (d1 > k1) continue;
-        int d2 = 0;
-        if (s->index2[0] != '\0' || index2[0] != '\0') {
-            d2 = hamming_distance_limit(index2, s->index2, k2);
-            if (d2 > k2) continue;
-        }
-        int d = d1 + d2;
-        if (d < best_d) {
-            best_d = d;
-            best = (int)i;
-            best_output = s->output_index;
-            matches = 1;
-        } else if (d == best_d && s->output_index != best_output) {
-            ++matches;
+    for (size_t hi = 0; hi < chosen_n; ++hi) {
+        const bcl_mask_bucket *b = chosen_hits[hi];
+        const uint32_t *p = chosen_postings + b->offset;
+        for (uint32_t pi = 0; pi < b->count; ++pi) {
+            uint32_t si = p[pi];
+            if (seen_stamp[si] == stamp) continue;
+            seen_stamp[si] = stamp;
+            const bcl_sample *s = &samples->items[si];
+            if (s->index1_len != index1_len || s->index2_len != index2_len) continue;
+            int d1 = hamming_distance_limit_len(index1, s->index1, index1_len, k1);
+            if (d1 > k1) continue;
+            int d2 = 0;
+            if (index2_len > 0) {
+                d2 = hamming_distance_limit_len(index2, s->index2, index2_len, k2);
+                if (d2 > k2) continue;
+            }
+            int d = d1 + d2;
+            if (d < best_d) {
+                best_d = d;
+                best = (int)si;
+                best_output = s->output_index;
+                matches = 1;
+            } else if (d == best_d && s->output_index != best_output) {
+                ++matches;
+            }
         }
     }
     *match_count_out = matches;
@@ -10730,7 +11181,7 @@ static gzFile open_bcl_fastq(const char *out_dir, const char *sample_id, size_t 
     char mode[8];
     snprintf(mode, sizeof(mode), "wb%d", gzip_level);
     gzFile gz = gzopen(path, mode);
-    if (gz != NULL) gzbuffer(gz, 1024 * 1024);
+    if (gz != NULL) gzbuffer(gz, 65536);
     return gz;
 }
 
@@ -10775,6 +11226,7 @@ typedef struct bcl_block_result {
 typedef struct bcl_block_job {
     const bcl_run_info *run;
     const bcl_sample_table *samples;
+    const bcl_sample_index *sample_index;
     unsigned char **cycles;
     const unsigned char *pf;
     const char *tile;
@@ -10819,47 +11271,54 @@ static int init_bcl_block_result(bcl_block_result *result, size_t sample_count, 
 static int process_bcl_block(const bcl_block_job *job) {
     const bcl_run_info *run = job->run;
     const bcl_sample_table *samples = job->samples;
+    const bcl_sample_index *sample_index = job->sample_index;
     bcl_block_result *result = job->result;
+    uint32_t *seen_stamp = (uint32_t *)calloc(alloc_count_or_one(samples->count), sizeof(uint32_t));
+    if (seen_stamp == NULL) return -1;
+    uint32_t stamp = 0;
+    int rc = -1;
     for (size_t cluster = job->start; cluster < job->end; ++cluster) {
         if (job->pf != NULL && job->pf[cluster] == 0) {
             ++result->filtered_clusters;
             continue;
         }
         ++result->passed_clusters;
-        char index1[MAX_BCL_READ_CYCLES + 1] = "";
-        char index2[MAX_BCL_READ_CYCLES + 1] = "";
+        const char *index1 = "";
+        const char *index2 = "";
+        size_t index1_len = 0;
+        size_t index2_len = 0;
         char seqs[16][MAX_BCL_READ_CYCLES + 1];
         char quals[16][MAX_BCL_READ_CYCLES + 1];
-        memset(seqs, 0, sizeof(seqs));
-        memset(quals, 0, sizeof(quals));
         int indexed_seen = 0;
         for (size_t r = 0; r < run->read_count; ++r) {
             const bcl_read_info *ri = &run->reads[r];
             char *seq_out = seqs[r];
             char *qual_out = quals[r];
             size_t cap = sizeof(seqs[r]);
-            for (size_t j = 0; j < ri->cycles && j + 1 < cap; ++j) {
+            size_t len = ri->cycles < cap - 1 ? ri->cycles : cap - 1;
+            for (size_t j = 0; j < len; ++j) {
                 unsigned char b = job->cycles[ri->start_cycle - 1 + j][cluster];
                 seq_out[j] = bcl_base(b);
                 qual_out[j] = bcl_qual(b);
             }
-            seq_out[ri->cycles] = '\0';
-            qual_out[ri->cycles] = '\0';
+            seq_out[len] = '\0';
+            qual_out[len] = '\0';
             if (ri->indexed) {
                 if (indexed_seen == 0) {
-                    int n = snprintf(index1, sizeof(index1), "%s", seq_out);
-                    if (n < 0 || (size_t)n >= sizeof(index1)) return -1;
+                    index1 = seq_out;
+                    index1_len = len;
                 } else if (indexed_seen == 1) {
-                    int n = snprintf(index2, sizeof(index2), "%s", seq_out);
-                    if (n < 0 || (size_t)n >= sizeof(index2)) return -1;
+                    index2 = seq_out;
+                    index2_len = len;
                 }
                 ++indexed_seen;
             }
         }
         int match_count = 0;
-        int sample_index = assign_bcl_sample(samples, 1, index1, index2, job->k1, job->k2, &match_count);
-        if (sample_index >= 0) {
-            const bcl_sample *s = &samples->items[sample_index];
+        int sample_index_hit = assign_bcl_sample(sample_index, index1, index1_len, index2, index2_len,
+                                                 job->k1, job->k2, seen_stamp, &stamp, &match_count);
+        if (sample_index_hit >= 0) {
+            const bcl_sample *s = &samples->items[sample_index_hit];
             size_t out_i = s->output_index;
             for (size_t r = 0; r < run->read_count; ++r) {
                 const bcl_read_info *ri = &run->reads[r];
@@ -10867,31 +11326,43 @@ static int process_bcl_block(const bcl_block_job *job) {
                 char header[4096];
                 int n = snprintf(header, sizeof(header), "@DOTMATCH:1:%s:%zu %d:N:0:%s%s%s",
                                  job->tile, cluster + 1, bcl_output_number(run, r),
-                                 index1, index2[0] ? "+" : "", index2);
-                if (n < 0 || (size_t)n >= sizeof(header)) return -1;
+                                 index1, index2_len > 0 ? "+" : "", index2);
+                if (n < 0 || (size_t)n >= sizeof(header)) goto done;
                 text_buffer *buf = &result->sample_buffers[out_i * run->read_count + r];
-                if (append_fastq_record(buf, header, seqs[r], quals[r]) != 0) return -1;
+                if (append_fastq_record(buf, header, seqs[r], quals[r]) != 0) goto done;
             }
             ++result->sample_assigned[out_i];
         } else {
             char unknown_index[(MAX_BCL_READ_CYCLES * 2) + 2];
-            int n = snprintf(unknown_index, sizeof(unknown_index), "%s%s%s", index1, index2[0] ? "+" : "", index2);
-            if (n < 0 || (size_t)n >= sizeof(unknown_index)) return -1;
-            if (add_bcl_unknown(&result->unknowns, unknown_index) != 0) return -1;
+            size_t ulen = 0;
+            if (index1_len > 0) {
+                memcpy(unknown_index, index1, index1_len);
+                ulen = index1_len;
+            }
+            if (index2_len > 0) {
+                unknown_index[ulen++] = '+';
+                memcpy(unknown_index + ulen, index2, index2_len);
+                ulen += index2_len;
+            }
+            unknown_index[ulen] = '\0';
+            if (add_bcl_unknown_len(&result->unknowns, unknown_index, ulen) != 0) goto done;
             for (size_t r = 0; r < run->read_count; ++r) {
                 const bcl_read_info *ri = &run->reads[r];
                 if (!bcl_output_enabled(ri, job->emit_index_fastqs)) continue;
                 char header[4096];
-                n = snprintf(header, sizeof(header), "@DOTMATCH:1:%s:%zu %d:N:0:%s%s%s",
-                             job->tile, cluster + 1, bcl_output_number(run, r),
-                             index1, index2[0] ? "+" : "", index2);
-                if (n < 0 || (size_t)n >= sizeof(header)) return -1;
-                if (append_fastq_record(&result->undetermined_buffers[r], header, seqs[r], quals[r]) != 0) return -1;
+                int n = snprintf(header, sizeof(header), "@DOTMATCH:1:%s:%zu %d:N:0:%s%s%s",
+                                 job->tile, cluster + 1, bcl_output_number(run, r),
+                                 index1, index2_len > 0 ? "+" : "", index2);
+                if (n < 0 || (size_t)n >= sizeof(header)) goto done;
+                if (append_fastq_record(&result->undetermined_buffers[r], header, seqs[r], quals[r]) != 0) goto done;
             }
             ++result->undetermined_reads;
         }
     }
-    return 0;
+    rc = 0;
+done:
+    free(seen_stamp);
+    return rc;
 }
 
 static void *bcl_block_worker(void *arg) {
@@ -11006,6 +11477,7 @@ static int run_bcl_demux(const char *argv0, int argc, char **argv) {
     }
     bcl_run_info run = {0};
     bcl_sample_table samples = {0};
+    bcl_sample_index sample_index = {0};
     gzFile *sample_fastqs = NULL;
     gzFile *undetermined_fastqs = NULL;
     char **tiles = NULL;
@@ -11028,6 +11500,10 @@ static int run_bcl_demux(const char *argv0, int argc, char **argv) {
     }
     if (samples.count > MAX_BCL_SAMPLE_ROWS) {
         fprintf(stderr, "sample sheet exceeds supported BCL sample count\n");
+        goto done;
+    }
+    if (build_bcl_sample_index(&sample_index, &samples, 1, k1, k2) != 0) {
+        fprintf(stderr, "out of memory\n");
         goto done;
     }
     if (requested_threads == 0) {
@@ -11155,6 +11631,7 @@ static int run_bcl_demux(const char *argv0, int argc, char **argv) {
                 }
                 jobs[batch].run = &run;
                 jobs[batch].samples = &samples;
+                jobs[batch].sample_index = &sample_index;
                 jobs[batch].cycles = cycles;
                 jobs[batch].pf = pf;
                 jobs[batch].tile = tiles[tile_i];
@@ -11287,6 +11764,7 @@ done:
     free(sample_fastqs);
     free(undetermined_fastqs);
     free_bcl_unknowns(&unknowns);
+    free_bcl_sample_index(&sample_index);
     free_bcl_samples(&samples);
     return rc;
 }

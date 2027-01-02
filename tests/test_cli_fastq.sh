@@ -1230,6 +1230,217 @@ for fq in s1_S1_L001_R1_001.fastq.gz s1_S1_L001_R2_001.fastq.gz s1_S1_L001_I1_00
 done
 grep '"effective_threads": 2' "$TMPDIR/bcl_pe_threads_summary.json" >/dev/null
 
+python3 - "$TMPDIR/bcl_dual_edge_run" <<'PY'
+import gzip
+import struct
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+base = root / "Data" / "Intensities" / "BaseCalls" / "L001"
+for cycle in range(1, 13):
+    (base / f"C{cycle}.1").mkdir(parents=True, exist_ok=True)
+
+(root / "RunInfo.xml").write_text("""<?xml version="1.0"?>
+<RunInfo>
+  <Run Id="dual_edge" Number="1">
+    <Flowcell>TEST</Flowcell>
+    <Reads>
+      <Read Number="1" NumCycles="4" IsIndexedRead="N"/>
+      <Read Number="2" NumCycles="4" IsIndexedRead="Y"/>
+      <Read Number="3" NumCycles="4" IsIndexedRead="Y"/>
+    </Reads>
+    <FlowcellLayout LaneCount="1" SurfaceCount="1" SwathCount="1" TileCount="1"/>
+  </Run>
+</RunInfo>
+""")
+
+(root / "SampleSheet.csv").write_text("""[Header]
+IEMFileVersion,4
+[Data]
+Sample_ID,Sample_Name,index,index2
+s_alias0,Alias Zero,AAAA,CCCC
+s_alias0,Alias Zero,AAAA,CCCC
+s_alias1,Alias One,GGGG,TTTT
+s_alias1,Alias One,GGGC,TTTT
+s_alias2,Alias Two,TTCG,AGCA
+s_alias2,Alias Two,AACG,TACA
+s_dup_a,Dup A,CCAA,GGTT
+s_dup_b,Dup B,CCAA,GGTT
+s_amb1_a,Amb1 A,CACA,TGTG
+s_amb1_b,Amb1 B,CACG,TGTG
+s_pref10,Pref 10,TTAA,CCGG
+s_pref11,Pref 11,TTAG,CCGT
+s_nbase,N Base,ACTG,GTCA
+""")
+
+base_code = {"A": 0, "C": 1, "G": 2, "T": 3}
+r1_seqs = ["AAAA", "CCCC", "GGGG", "TTTT", "ACGT", "TGCA", "GCTA"]
+i1_seqs = ["AAAA", "GGGA", "ATCG", "CCAA", "CACT", "TTAC", "ANTG"]
+i2_seqs = ["CCCC", "TTTT", "TGCA", "GGTT", "TGTG", "CCGG", "GTCA"]
+
+def write_bcl(path, bases):
+    with gzip.open(path, "wb") as fh:
+        fh.write(struct.pack("<I", len(bases)))
+        for b in bases:
+            fh.write(bytes([0 if b == "N" else ((40 << 2) | base_code[b])]))
+
+cycle = 1
+for seqs in (r1_seqs, i1_seqs, i2_seqs):
+    for pos in range(4):
+        write_bcl(base / f"C{cycle}.1" / "s_1_1101.bcl.gz", [s[pos] for s in seqs])
+        cycle += 1
+with (base / "s_1_1101.filter").open("wb") as fh:
+    fh.write(struct.pack("<II", 0, len(r1_seqs)))
+    fh.write(bytes([1] * len(r1_seqs)))
+PY
+
+"$DOTMATCH_BIN" bcl-demux \
+  --run-folder "$TMPDIR/bcl_dual_edge_run" \
+  --sample-sheet "$TMPDIR/bcl_dual_edge_run/SampleSheet.csv" \
+  --out-dir "$TMPDIR/bcl_dual_edge_out" \
+  --barcode-mismatches 1,1 \
+  --threads 1 \
+  --summary "$TMPDIR/bcl_dual_edge_summary.json"
+
+gzip -cd "$TMPDIR/bcl_dual_edge_out/s_alias0_S1_L001_R1_001.fastq.gz" | grep '^AAAA$' >/dev/null
+gzip -cd "$TMPDIR/bcl_dual_edge_out/s_alias1_S3_L001_R1_001.fastq.gz" | grep '^CCCC$' >/dev/null
+gzip -cd "$TMPDIR/bcl_dual_edge_out/s_alias2_S5_L001_R1_001.fastq.gz" | grep '^GGGG$' >/dev/null
+gzip -cd "$TMPDIR/bcl_dual_edge_out/s_pref10_S11_L001_R1_001.fastq.gz" | grep '^TGCA$' >/dev/null
+gzip -cd "$TMPDIR/bcl_dual_edge_out/s_nbase_S13_L001_R1_001.fastq.gz" | grep '^GCTA$' >/dev/null
+gzip -cd "$TMPDIR/bcl_dual_edge_out/Undetermined_S0_L001_R1_001.fastq.gz" | grep '^TTTT$' >/dev/null
+gzip -cd "$TMPDIR/bcl_dual_edge_out/Undetermined_S0_L001_R1_001.fastq.gz" | grep '^ACGT$' >/dev/null
+grep '^s_alias0,1,1$' "$TMPDIR/bcl_dual_edge_out/Demultiplex_Stats.csv" >/dev/null
+grep '^s_alias1,1,1$' "$TMPDIR/bcl_dual_edge_out/Demultiplex_Stats.csv" >/dev/null
+grep '^s_alias2,1,1$' "$TMPDIR/bcl_dual_edge_out/Demultiplex_Stats.csv" >/dev/null
+grep '^s_pref10,1,1$' "$TMPDIR/bcl_dual_edge_out/Demultiplex_Stats.csv" >/dev/null
+grep '^s_pref11,0,0$' "$TMPDIR/bcl_dual_edge_out/Demultiplex_Stats.csv" >/dev/null
+grep '^s_nbase,1,1$' "$TMPDIR/bcl_dual_edge_out/Demultiplex_Stats.csv" >/dev/null
+grep '^Undetermined,2,2$' "$TMPDIR/bcl_dual_edge_out/Demultiplex_Stats.csv" >/dev/null
+grep '^CACT+TGTG,1$' "$TMPDIR/bcl_dual_edge_out/Top_Unknown_Barcodes.csv" >/dev/null
+grep '^CCAA+GGTT,1$' "$TMPDIR/bcl_dual_edge_out/Top_Unknown_Barcodes.csv" >/dev/null
+
+"$DOTMATCH_BIN" bcl-demux \
+  --run-folder "$TMPDIR/bcl_dual_edge_run" \
+  --sample-sheet "$TMPDIR/bcl_dual_edge_run/SampleSheet.csv" \
+  --out-dir "$TMPDIR/bcl_dual_edge_k0_out" \
+  --barcode-mismatches 0,0 \
+  --threads 1
+
+grep '^s_alias0,1,1$' "$TMPDIR/bcl_dual_edge_k0_out/Demultiplex_Stats.csv" >/dev/null
+grep '^s_nbase,0,0$' "$TMPDIR/bcl_dual_edge_k0_out/Demultiplex_Stats.csv" >/dev/null
+grep '^Undetermined,6,6$' "$TMPDIR/bcl_dual_edge_k0_out/Demultiplex_Stats.csv" >/dev/null
+grep '^ANTG+GTCA,1$' "$TMPDIR/bcl_dual_edge_k0_out/Top_Unknown_Barcodes.csv" >/dev/null
+
+python3 - "$TMPDIR/bcl_multiblock_run" <<'PY'
+import struct
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+base = root / "Data" / "Intensities" / "BaseCalls" / "L001"
+for cycle in range(1, 21):
+    (base / f"C{cycle}.1").mkdir(parents=True, exist_ok=True)
+
+(root / "RunInfo.xml").write_text("""<?xml version="1.0"?>
+<RunInfo>
+  <Run Id="multiblock" Number="1">
+    <Flowcell>TEST</Flowcell>
+    <Reads>
+      <Read Number="1" NumCycles="4" IsIndexedRead="N"/>
+      <Read Number="2" NumCycles="8" IsIndexedRead="Y"/>
+      <Read Number="3" NumCycles="8" IsIndexedRead="Y"/>
+    </Reads>
+    <FlowcellLayout LaneCount="1" SurfaceCount="1" SwathCount="1" TileCount="1"/>
+  </Run>
+</RunInfo>
+""")
+
+(root / "SampleSheet.csv").write_text("""[Header]
+IEMFileVersion,4
+[Data]
+Sample_ID,Sample_Name,index,index2
+s1,Sample One,AAAAAAAA,AAAAAAAA
+""")
+
+bases = "ACGT"
+base_code = {"A": 0, "C": 1, "G": 2, "T": 3}
+
+def int_to_seq(v, length):
+    return "".join(bases[(v >> (2 * i)) & 3] for i in range(length))
+
+# 9000 clusters spans two 8192-cluster worker blocks.
+n = 9000
+r1s = ["ACGT"] * n
+i1s = []
+i2s = []
+for ci in range(n):
+    if ci < 50 or (8192 <= ci < 8242):
+        # 100 exact matches split across both blocks
+        i1s.append("AAAAAAAA")
+        i2s.append("AAAAAAAA")
+    elif ci < 200 or (8242 <= ci < 8392):
+        # 300 occurrences split 150 + 150 across both blocks
+        i1s.append("CCCCCCCC")
+        i2s.append("GGGGGGGG")
+    elif ci < 300 or (8392 <= ci < 8492):
+        # 200 occurrences split 100 + 100 across both blocks (tie test, lexicographically second)
+        i1s.append("CCCCCCCC")
+        i2s.append("TTTTGGGG")
+    elif ci < 400 or (8492 <= ci < 8592):
+        # 200 occurrences split 100 + 100 across both blocks (tie test, lexicographically first)
+        i1s.append("CCCCCCCC")
+        i2s.append("AAAAGGGG")
+    else:
+        # Spread across 250 distinct unknown barcodes (>100 to verify top-100 cap)
+        k = ci % 250
+        i1s.append("CCC" + int_to_seq(k, 5))
+        i2s.append("GGG" + int_to_seq(k, 5))
+
+cycle = 1
+for seqs in (r1s, i1s, i2s):
+    length = len(seqs[0])
+    for pos in range(length):
+        data = bytearray(4 + n)
+        struct.pack_into("<I", data, 0, n)
+        for ci in range(n):
+            data[4 + ci] = (40 << 2) | base_code[seqs[ci][pos]]
+        (base / f"C{cycle}.1" / "s_1_1101.bcl").write_bytes(data)
+        cycle += 1
+PY
+
+"$DOTMATCH_BIN" bcl-demux \
+  --run-folder "$TMPDIR/bcl_multiblock_run" \
+  --sample-sheet "$TMPDIR/bcl_multiblock_run/SampleSheet.csv" \
+  --out-dir "$TMPDIR/bcl_multiblock_t1" \
+  --barcode-mismatches 1,1 \
+  --threads 1 \
+  --gzip-level 0
+
+"$DOTMATCH_BIN" bcl-demux \
+  --run-folder "$TMPDIR/bcl_multiblock_run" \
+  --sample-sheet "$TMPDIR/bcl_multiblock_run/SampleSheet.csv" \
+  --out-dir "$TMPDIR/bcl_multiblock_t2" \
+  --barcode-mismatches 1,1 \
+  --threads 2 \
+  --gzip-level 0
+
+diff -u "$TMPDIR/bcl_multiblock_t1/Demultiplex_Stats.csv" "$TMPDIR/bcl_multiblock_t2/Demultiplex_Stats.csv"
+diff -u "$TMPDIR/bcl_multiblock_t1/Top_Unknown_Barcodes.csv" "$TMPDIR/bcl_multiblock_t2/Top_Unknown_Barcodes.csv"
+grep '^s1,100,100$' "$TMPDIR/bcl_multiblock_t1/Demultiplex_Stats.csv" >/dev/null
+grep '^Undetermined,8900,8900$' "$TMPDIR/bcl_multiblock_t1/Demultiplex_Stats.csv" >/dev/null
+python3 - "$TMPDIR/bcl_multiblock_t1/Top_Unknown_Barcodes.csv" <<'PY'
+import sys
+from pathlib import Path
+
+lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+assert len(lines) == 101, f"expected header + 100 rows, got {len(lines)}"
+assert lines[0] == "index,count", lines[0]
+assert lines[1] == "CCCCCCCC+GGGGGGGG,300", lines[1]
+assert lines[2] == "CCCCCCCC+AAAAGGGG,200", lines[2]
+assert lines[3] == "CCCCCCCC+TTTTGGGG,200", lines[3]
+PY
+
 cat > "$TMPDIR/targets.csv" <<'TARGETS'
 id,gRNA.sequence,Gene
 bc0,ACGT,G0
