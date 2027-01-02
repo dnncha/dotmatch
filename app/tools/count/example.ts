@@ -1,4 +1,17 @@
+import type { LocalReport } from "../../../lib/local-count";
+import exampleReportData from "./example-report.json" with { type: "json" };
+
 const sequences = ["ACGTACGT", "ACGTACGA", "GGCAATTT", "CTCTCTCT", "TAGGCTAG", "TTTTCCCC", "GATGATGA", "ACCCTTTG"];
+
+export function exampleReport(): LocalReport {
+  return {
+    ...exampleReportData,
+    samples: exampleReportData.samples.map(sample => ({
+      ...sample,
+      counts: new Float64Array(sample.counts),
+    })),
+  };
+}
 
 export function exampleFiles() {
   const table = ["id\tsequence\tgene", ...sequences.map((s, i) => `tag-${i + 1}\t${s}\tGroup_${1 + Math.floor(i / 2)}`)].join("\n") + "\n";

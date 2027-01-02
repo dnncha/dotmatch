@@ -5,6 +5,7 @@ import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { parseLibraryWithMeta } from "../../lib/library-safety.ts";
 import { countFile, makeEngine, matrixText, receipt, sampleNames } from "../../lib/local-count.ts";
+import { exampleFiles, exampleReport } from "../../app/tools/count/example.ts";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 const binary = readFileSync("public/engine/count.wasm");
@@ -91,4 +92,39 @@ test("invalid labels never leak into a matrix", async () => {
     assert.throws(() => sampleNames([new File([], name)]), /Rename FASTQ/);
   assert.throws(() => sampleNames([new File([], "x.fq"), new File([], "x.fastq.gz")]), /different sample name/);
   await assert.rejects(makeEngine(Uint8Array.from(binary).buffer, hash, [{id: "=SUM(A1)", sequence: "AAAA"}]), /formula/);
+});
+
+test("checked example report fixture matches count.wasm output for exampleFiles()", async () => {
+  const build = JSON.parse(readFileSync("public/engine/build.json", "utf8"));
+  const fixture = JSON.parse(readFileSync("app/tools/count/example-report.json", "utf8"));
+  const { library, files } = exampleFiles();
+  const labels = sampleNames(files);
+  const libraryBytes = new Uint8Array(await library.arrayBuffer());
+  const libraryText = new TextDecoder("utf-8", { fatal: true }).decode(libraryBytes);
+  const { targets: exampleTargets, ignoredColumns } = parseLibraryWithMeta(libraryText, { filename: library.name, mode: "count" });
+  const index = await makeEngine(Uint8Array.from(binary).buffer, build["public/engine/count.wasm"], exampleTargets);
+  const samples = [];
+  try {
+    for (let i = 0; i < files.length; ++i) {
+      samples.push(await countFile(index, files[i], labels[i], 0, () => {}));
+    }
+  } finally {
+    index.api.dm_reset();
+  }
+  const actual = {
+    targets: exampleTargets,
+    ignoredColumns,
+    libraryHash: digest(libraryBytes),
+    engineHash: hash,
+    offset: 0,
+    samples,
+  };
+  assert.equal(fixture.engineHash, build["public/engine/count.wasm"]);
+  assert.deepEqual(fixture, {
+    ...actual,
+    samples: actual.samples.map(sample => ({ ...sample, counts: Array.from(sample.counts) })),
+  });
+  const hydrated = exampleReport();
+  assert.deepEqual(hydrated, actual);
+  for (const sample of hydrated.samples) assert(sample.counts instanceof Float64Array);
 });
